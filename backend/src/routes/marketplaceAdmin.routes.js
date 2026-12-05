@@ -5,7 +5,6 @@ const jwt = require('jsonwebtoken');
 const { admin, adminDb, adminAuth } = require('../services/firebaseAdmin');
 const { verifyFirebaseToken } = require('../middleware/verifyFirebaseToken');
 const { verifyMarketplaceAdminToken } = require('../middleware/verifyMarketplaceAdminToken');
-const { getUserContact } = require('../services/userContactService');
 const { sellerPayout, platformFee, PLATFORM_FEE_RATE, completedAtMs } = require('../utils/payouts');
 const { sendSellerApprovedEmail } = require('../services/emailService');
 
@@ -294,7 +293,8 @@ router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, r
 
     // Send approval email (best effort)
     try {
-      const contact = await getUserContact(uid);
+      const contactSnap = await adminDb.doc(`users/${uid}/private/contact`).get();
+      const contact = contactSnap.exists ? contactSnap.data() : {};
       await sendSellerApprovedEmail({
         email: contact.email || userData.email,
         displayName: userData.displayName || userData.username || 'Seller',
@@ -552,7 +552,8 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
           sellerUsername = sellerData.username || '';
           
           // Get phone from private contact
-          const contact = await getUserContact(data.sellerId);
+          const contactSnap = await adminDb.doc(`users/${data.sellerId}/private/contact`).get();
+          const contact = contactSnap.exists ? contactSnap.data() : {};
           sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerData.phoneNumber || sellerData.sellerPhone || '';
         }
       }
