@@ -1,18 +1,20 @@
 import { useState, useEffect } from 'react';
 import { X, Search } from 'lucide-react';
-import { TIERS } from '../../utils/constants';
+import { TIERS, SELLER_TIERS_FILTER } from '../../utils/constants';
 
 const SORT_OPTIONS = [
   { value: 'newest', label: 'Newest' },
   { value: 'price_asc', label: 'Price: Low to High' },
   { value: 'price_desc', label: 'Price: High to Low' },
   { value: 'views', label: 'Most Viewed' },
+  { value: 'most_reviewed', label: 'Most Reviewed' },
 ];
 
 export default function ListingFilters({ filters, onFiltersChange }) {
   const [local, setLocal] = useState({
     searchQuery: '',
     tier: [],
+    sellerTier: [],
     platform: 'all',
     minPrice: '',
     maxPrice: '',
@@ -39,10 +41,20 @@ export default function ListingFilters({ filters, onFiltersChange }) {
     });
   };
 
+  const toggleSellerTier = (sellerTier) => {
+    setLocal(prev => {
+      const tierArr = prev.sellerTier.includes(sellerTier)
+        ? prev.sellerTier.filter(t => t !== sellerTier)
+        : [...prev.sellerTier, sellerTier];
+      return { ...prev, sellerTier: tierArr };
+    });
+  };
+
   const applyFilters = () => {
     onFiltersChange({
       searchQuery: local.searchQuery,
       tier: local.tier,
+      sellerTier: local.sellerTier,
       platform: local.platform,
       minPrice: local.minPrice,
       maxPrice: local.maxPrice,
@@ -51,7 +63,7 @@ export default function ListingFilters({ filters, onFiltersChange }) {
   };
 
   const clearFilters = () => {
-    const cleared = { searchQuery: '', tier: [], platform: 'all', minPrice: '', maxPrice: '', sortBy: 'newest' };
+    const cleared = { searchQuery: '', tier: [], sellerTier: [], platform: 'all', minPrice: '', maxPrice: '', sortBy: 'newest' };
     setLocal(cleared);
     onFiltersChange(cleared);
   };
@@ -73,7 +85,7 @@ export default function ListingFilters({ filters, onFiltersChange }) {
       </div>
 
       <div>
-        <h4 className="font-heading text-[13px] font-bold uppercase tracking-wider mb-2" style={{ color: '#111111' }}>Tier</h4>
+        <h4 className="font-heading text-[13px] font-bold uppercase tracking-wider mb-2" style={{ color: '#111111' }}>Account Tier</h4>
         <div className="space-y-1.5">
           {Object.entries(TIERS).map(([key, val]) => (
             <label key={key} className="flex items-center gap-2 cursor-pointer min-h-[32px]">
@@ -84,6 +96,31 @@ export default function ListingFilters({ filters, onFiltersChange }) {
                 style={{ accentColor: '#003BFF' }}
               />
               <span className="text-sm" style={{ color: '#111111' }}>{val.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <h4 className="font-heading text-[13px] font-bold uppercase tracking-wider mb-2" style={{ color: '#111111' }}>Seller Tier</h4>
+        <div className="space-y-1.5">
+          {SELLER_TIERS_FILTER.map((opt) => (
+            <label key={opt.value} className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+              <input
+                type="checkbox"
+                checked={local.sellerTier.includes(opt.value)}
+                onChange={() => toggleSellerTier(opt.value)}
+                style={{ accentColor: '#003BFF' }}
+              />
+              <span className="text-sm" style={{ color: '#111111' }}>
+                {opt.label}
+                <span
+                  className="inline-flex items-center justify-center w-4 h-4 rounded-full ml-1"
+                  style={{ background: opt.color, color: '#FFFFFF' }}
+                >
+                  {'\u25CF'}
+                </span>
+              </span>
             </label>
           ))}
         </div>

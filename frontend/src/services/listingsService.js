@@ -1,9 +1,24 @@
 import { db } from './firebase';
 import { collection, query, where, orderBy, limit, startAfter, getDocs, getDoc, doc, addDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { countOngoingOrders } from './listingDeleteGuard';
+import { getTierFromSalesCount } from '../utils/sellerTier';
 
 const listingsRef = collection(db, 'listings');
 const PAGE_SIZE = 50;
+
+function matchesSellerTier(sellerTier, listing) {
+  if (!sellerTier || sellerTier.length === 0) return true;
+  const salesCount = listing.sellerCompletedSalesCount || 0;
+  const tierLabel = getTierFromSalesCount(salesCount).label;
+  const tierValueMap = {
+    'NEW SELLER': 'new_seller',
+    'RISING': 'rising',
+    'TRUSTED': 'trusted',
+    'ELITE': 'elite',
+    'TOP SELLER': 'top_seller',
+  };
+  return sellerTier.includes(tierValueMap[tierLabel]);
+}
 
 export const getActiveListings = async (filters = {}) => {
   let constraints = [
@@ -51,8 +66,13 @@ export const getActiveListings = async (filters = {}) => {
     result = result.filter(l => {
       const titleMatch = l.title?.toLowerCase().includes(query_lower);
       const playerMatch = (l.featuredPlayers || []).some(p => p.toLowerCase().includes(query_lower));
-      return titleMatch || playerMatch;
+      const sellerMatch = l.sellerDisplayName?.toLowerCase().includes(query_lower);
+      return titleMatch || playerMatch || sellerMatch;
     });
+  }
+
+  if (filters.sellerTier && filters.sellerTier.length > 0) {
+    result = result.filter(l => matchesSellerTier(filters.sellerTier, l));
   }
 
   if (filters.sortBy === 'price_asc') {
@@ -61,6 +81,8 @@ export const getActiveListings = async (filters = {}) => {
     result.sort((a, b) => b.price - a.price);
   } else if (filters.sortBy === 'views') {
     result.sort((a, b) => (b.viewCount || 0) - (a.viewCount || 0));
+  } else if (filters.sortBy === 'most_reviewed') {
+    result.sort((a, b) => (b.sellerTotalRatings || 0) - (a.sellerTotalRatings || 0));
   }
 
   return { listings: result, lastVisible, hasMore: snapshot.docs.length === PAGE_SIZE };

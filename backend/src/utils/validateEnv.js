@@ -15,6 +15,10 @@ const logger = require('../utils/logger');
 const REQUIRED_IN_PRODUCTION = ['ADMIN_EMAIL', 'ZETUPAY_SECRET_KEY'];
 const REQUIRED_ALWAYS = ['FIREBASE_PROJECT_ID', 'FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL'];
 
+// Marketplace Admin JWT is required in production (when routes are mounted).
+// In development it's a warning so local UI work stays possible.
+const MARKETPLACE_ADMIN_REQUIRED = 'MARKETPLACE_ADMIN_JWT_SECRET';
+
 function validateEnv({ env = process.env } = {}) {
   const isProduction = env.NODE_ENV === 'production';
   const errors = [];
@@ -40,6 +44,15 @@ function validateEnv({ env = process.env } = {}) {
     errors.push('JWT_SECRET is required because REQUIRE_JWT_SECRET=true');
   } else if (!present('JWT_SECRET')) {
     warnings.push('JWT_SECRET is not set (unused: authentication uses Firebase ID tokens)');
+  }
+
+  // Marketplace Admin JWT — required in production (marketplace admin routes mounted).
+  if (isProduction) {
+    if (!present(MARKETPLACE_ADMIN_REQUIRED)) {
+      errors.push(`${MARKETPLACE_ADMIN_REQUIRED} is required in production (marketplace admin routes)`);
+    }
+  } else if (!present(MARKETPLACE_ADMIN_REQUIRED)) {
+    warnings.push(`${MARKETPLACE_ADMIN_REQUIRED} is not set — marketplace admin auth disabled`);
   }
 
   // Degrade gracefully: email and push stay optional by design.

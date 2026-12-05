@@ -5,6 +5,7 @@ import { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { FridayDropProvider } from './context/FridayDropContext';
+import { MAProvider } from './context/MarketplaceAdminContext';
 import { ADMIN_ROUTE } from './utils/constants';
 import { useAuth } from './context/AuthContext';
 import { db } from './services/firebase';
@@ -52,6 +53,9 @@ import AdminOrdersPage from './pages/admin/AdminOrdersPage';
 import AdminUsersPage from './pages/admin/AdminUsersPage';
 import AdminDisputesPage from './pages/admin/AdminDisputesPage';
 import AdminFridayDropsPage from './pages/admin/AdminFridayDropsPage';
+
+import MALoginPage from './pages/admin/MALoginPage';
+import MADashboardPage from './pages/admin/MADashboardPage';
 
 import SellerApplicationPage from './pages/SellerApplicationPage';
 import PushPermissionBanner from './components/notifications/PushPermissionBanner';
@@ -261,6 +265,14 @@ function AppContent() {
             } />
             <Route path={`${ADMIN_ROUTE}/disputes`} element={
               <PageLayout><AdminRoute><AdminDisputesPage /></AdminRoute></PageLayout>
+            } />
+
+            <Route path="/marketplace-admin" element={<MALoginPage />} />
+            <Route path="/marketplace-admin/dashboard" element={
+              <MAProvider><MADashboardPage /></MAProvider>
+            } />
+            <Route path="/marketplace-admin/*" element={
+              <MAProvider><MADashboardPage /></MAProvider>
             } />
 
             <Route path="*" element={<PageLayout><HomePage /></PageLayout>} />

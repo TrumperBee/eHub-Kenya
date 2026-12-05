@@ -1,0 +1,143 @@
+import axios from 'axios';
+import { BACKEND_URL } from '../utils/constants';
+
+const MA_TOKEN_KEY = 'ma_token';
+
+export const getMAToken = () => localStorage.getItem(MA_TOKEN_KEY);
+export const setMAToken = (token) => localStorage.setItem(MA_TOKEN_KEY, token);
+export const clearMAToken = () => localStorage.removeItem(MA_TOKEN_KEY);
+
+const authHeaders = () => {
+  const token = getMAToken();
+  if (!token) throw new Error('Not authenticated');
+  return { Authorization: `Bearer ${token}` };
+};
+
+export const loginMarketplaceAdmin = async (username, password) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/login`,
+    { username, password },
+    { headers: { 'Content-Type': 'application/json' } }
+  );
+  return data;
+};
+
+export const getMAProfile = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/me`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const changeMAPassword = async (currentPassword, newPassword) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/change-password`,
+    { currentPassword, newPassword },
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const approveSeller = async (uid) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/approve`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const declineSeller = async (uid) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/decline`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getPendingSellers = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/pending`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getApprovedSellers = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/approved`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const suspendSeller = async (uid) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/suspend`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getOrders = async (status) => {
+  const params = status ? { status } : {};
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/orders`,
+    { headers: authHeaders(), params }
+  );
+  return data;
+};
+
+export const ruleInFavourOfBuyer = async (orderId) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/orders/${orderId}/rule-buyer`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const ruleInFavourOfSeller = async (orderId) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/orders/${orderId}/rule-seller`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getPendingPayouts = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/payouts/pending`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const markPayoutPaid = async (orderId) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/payouts/${orderId}/mark-paid`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getOverviewStats = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/overview`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getRecentActivity = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/activity`,
+    { headers: authHeaders() }
+  );
+  return data;
+};

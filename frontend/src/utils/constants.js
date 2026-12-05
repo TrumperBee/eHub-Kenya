@@ -4,6 +4,7 @@
 const envAdminEmail = (import.meta.env?.VITE_ADMIN_EMAIL || '').trim();
 export const ADMIN_EMAIL = envAdminEmail || 'ochiengv250@gmail.com';
 export const ADMIN_ROUTE = '/hub-command-af29x';
+export const MA_ROUTE = '/marketplace-admin';
 
 export const TIERS = {
   bronze:    { label: 'Bronze',    color: '#CD7F32', glow: 'rgba(205,127,50,0.3)'   },
@@ -22,5 +23,13 @@ export const PLATFORMS = {
 // Re-exporting here means every page that treats ORDER_STATUS as a label map
 // reads the SAME object the machine gates — no second label truth can drift.
 export { ORDER_STATUS, ORDER_STATES } from './orderMachine.js';
+
+export const SELLER_TIERS_FILTER = [
+  { value: 'new_seller', label: 'NEW SELLER (0-2)', color: '#6B7280' },
+  { value: 'rising', label: 'RISING (3-9)', color: '#003BFF' },
+  { value: 'trusted', label: 'TRUSTED (10-24)', color: '#F97316' },
+  { value: 'elite', label: 'ELITE (25-49)', color: '#7C3AED' },
+  { value: 'top_seller', label: 'TOP SELLER (50+)', color: '#CA8A04' },
+];
 
 export const BACKEND_URL = import.meta.env?.VITE_BACKEND_URL || 'http://localhost:5000';

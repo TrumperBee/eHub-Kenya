@@ -24,6 +24,7 @@ const pushRoutes = require('./src/routes/push.routes');
 const feedbackRoutes = require('./src/routes/feedback.routes');
 const notificationRoutes = require('./src/routes/notification.routes');
 const adminRoutes = require('./src/routes/admin.routes');
+const marketplaceAdminRoutes = require('./src/routes/marketplaceAdmin.routes');
 const resendWebhookRoutes = require('./src/routes/resendWebhook.routes');
 const errorHandler = require('./src/middleware/errorHandler');
 const { apiLimiter } = require('./src/middleware/rateLimiter');
@@ -86,6 +87,8 @@ app.use('/api/feedback', feedbackRoutes);
 app.use('/api/notifications', notificationRoutes);
 // Admin-only order administration (payouts, dispute review).
 app.use('/api/admin', adminRoutes);
+// Marketplace Admin (partner) — separate JWT auth, not Firebase Auth.
+app.use('/api/marketplace-admin', marketplaceAdminRoutes);
 
 app.use(errorHandler);
 

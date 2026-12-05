@@ -290,6 +290,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Marketplace Admin accounts — completely inaccessible from client SDK.
+    // All operations go through the backend (Admin SDK) only.
+    match /marketplaceAdmins/{adminId} {
+      allow read, write: if false;
+    }
+
     // Root notification feed (legacy + backend notifications).
     match /notifications/{notifId} {
       allow read: if isLoggedIn() && resource.data.userId == request.auth.uid;

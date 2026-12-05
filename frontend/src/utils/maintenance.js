@@ -11,8 +11,8 @@ export const MAINTENANCE_WHATSAPP_URL = 'https://wa.me/254713079528';
 // The super admin route (and everything under it) must keep working while
 // maintenance mode is on — otherwise nobody could turn it back off. The login
 // page stays reachable too: admins (and any already-locked-out user) need a way
-// back in while the storefront is closed.
-export const MAINTENANCE_EXEMPT_PATHS = ['/login', ADMIN_ROUTE];
+// back in while the storefront is closed. Marketplace admin portal also exempt.
+export const MAINTENANCE_EXEMPT_PATHS = ['/login', '/marketplace-admin', ADMIN_ROUTE];
 
 export const isMaintenanceExemptPath = (pathname) => {
   const path = String(pathname || '/');
