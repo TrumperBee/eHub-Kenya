@@ -267,7 +267,9 @@ function AppContent() {
               <PageLayout><AdminRoute><AdminDisputesPage /></AdminRoute></PageLayout>
             } />
 
-            <Route path="/marketplace-admin" element={<MALoginPage />} />
+            <Route path="/marketplace-admin" element={
+              <MAProvider><MALoginPage /></MAProvider>
+            } />
             <Route path="/marketplace-admin/dashboard" element={
               <MAProvider><MADashboardPage /></MAProvider>
             } />
