@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ShoppingBag, ArrowRight } from 'lucide-react';
+import { ShoppingBag, ArrowRight, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getBuyerOrders } from '../../services/ordersService';
 import { ORDER_STATUS } from '../../utils/constants';
@@ -11,6 +11,7 @@ const FILTER_TABS = [
   { key: 'all', label: 'All' },
   { key: 'active', label: 'Active' },
   { key: 'completed', label: 'Completed' },
+  { key: 'expired', label: 'Expired' },
 ];
 
 const ACTIVE_STATUSES = ['pending_payment', ...PAID_AND_PENDING_STATUSES, 'disputed'];
@@ -58,7 +59,8 @@ export default function MyOrdersPage() {
 
   const filtered = activeFilter === 'all' ? orders
     : activeFilter === 'active' ? orders.filter(o => ACTIVE_STATUSES.includes(o.status))
-    : orders.filter(o => o.status === 'completed');
+    : activeFilter === 'completed' ? orders.filter(o => o.status === 'completed')
+    : orders.filter(o => o.status === 'expired');
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden pt-16 pb-20 md:pb-0 min-h-screen bg-konami-light-gray animate-fade-in">
@@ -100,11 +102,14 @@ export default function MyOrdersPage() {
           <div className="space-y-3">
             {filtered.map((order) => {
               const statusConfig = ORDER_STATUS[order.status] || {};
+              const isExpired = order.status === 'expired';
               return (
                 <Link
                   key={order.id}
                   to={`/orders/${order.id}`}
-                  className="card p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 hover:border-konami-blue/50"
+                  className={`card p-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 hover:border-konami-blue/50 ${
+                    isExpired ? 'bg-gray-50 border-gray-200' : ''
+                  }`}
                 >
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-konami-text truncate">
@@ -113,6 +118,12 @@ export default function MyOrdersPage() {
                     <p className="text-xs text-konami-text-muted mt-0.5">
                       {order.sellerDisplayName || 'Unknown Seller'} - {formatDate(order.createdAt)}
                     </p>
+                    {isExpired && (
+                      <p className="text-xs mt-1 flex items-center gap-1 text-gray-600">
+                        <AlertCircle size={12} className="text-gray-500" />
+                        Payment was not completed. The listing is available again.
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between sm:block sm:text-right shrink-0 gap-3">
                     <p className="text-sm font-bold text-konami-text">{formatKES(order.amount)}</p>

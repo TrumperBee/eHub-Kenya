@@ -18,6 +18,7 @@ const {
   verificationDeadlineAfter,
   verificationStartMs,
   verificationStatusAt,
+  verificationDeadlineMs,
 } = require('../services/verificationWindow');
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'ochiengv250@gmail.com';
@@ -197,6 +198,19 @@ async function dispute(req, res) {
 
     if (!canDispute(order.status)) {
       return res.status(400).json({ success: false, error: 'Order cannot be disputed in its current state' });
+    }
+
+    // ENFORCE 30-minute verification window for disputes
+    // If the buyer clicked "Show Password" and the 30-minute window has expired,
+    // they can no longer raise a dispute (the order would have been auto-completed).
+    // The admin WhatsApp button remains available for urgent issues.
+    const verificationStatus = verificationStatusAt(order, Date.now());
+    if (verificationStatus === 'expired') {
+      return res.status(403).json({
+        success: false,
+        error: 'The dispute window for this order has closed. Contact admin on WhatsApp if you have an urgent issue.',
+        disputeWindowClosed: true,
+      });
     }
 
     assertValidTransition(order.status, 'disputed');

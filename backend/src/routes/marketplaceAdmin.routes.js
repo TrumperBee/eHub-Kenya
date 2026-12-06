@@ -87,57 +87,6 @@ router.post('/login', async (req, res, next) => {
 });
 
 /**
- * POST /api/marketplace-admin/setup
- * Super admin only - creates a new marketplace admin account
- * Used once to create the partner's account
- */
-router.post('/setup', verifyFirebaseToken, requireSuperAdmin, async (req, res, next) => {
-  try {
-    const { username, password, displayName } = req.body;
-
-    if (!username || !password || !displayName) {
-      return res.status(400).json({ success: false, error: 'Username, password, and displayName required' });
-    }
-
-    if (username.length < 3 || username.length > 30) {
-      return res.status(400).json({ success: false, error: 'Username must be 3-30 characters' });
-    }
-
-    if (password.length < 8) {
-      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
-    }
-
-    const existing = await adminDb.collection('marketplaceAdmins')
-      .where('username', '==', username)
-      .limit(1)
-      .get();
-
-    if (!existing.empty) {
-      return res.status(409).json({ success: false, error: 'Username already exists' });
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    const adminRef = adminDb.collection('marketplaceAdmins').doc();
-    await adminRef.set({
-      username,
-      passwordHash,
-      displayName,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      permissions: DEFAULT_PERMISSIONS
-    });
-
-    return res.json({
-      success: true,
-      adminId: adminRef.id,
-      message: 'Marketplace admin created successfully'
-    });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
  * GET /api/marketplace-admin/me
  * Returns current marketplace admin profile (requires JWT)
  */

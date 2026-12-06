@@ -25,12 +25,14 @@ const feedbackRoutes = require('./src/routes/feedback.routes');
 const notificationRoutes = require('./src/routes/notification.routes');
 const adminRoutes = require('./src/routes/admin.routes');
 const marketplaceAdminRoutes = require('./src/routes/marketplaceAdmin.routes');
+const listingsRoutes = require('./src/routes/listings.routes');
 const resendWebhookRoutes = require('./src/routes/resendWebhook.routes');
 const errorHandler = require('./src/middleware/errorHandler');
 const { apiLimiter } = require('./src/middleware/rateLimiter');
 const { ALLOWED_ORIGINS } = require('./src/config');
 const { startStatsReconciler } = require('./src/services/statsRecoService');
 const { startOverdueSellerScheduler } = require('./src/services/sellerOverdueSweep');
+const { startAutoCompleteScheduler } = require('./src/services/orderAutoComplete');
 const { checkConnectivity, getConnectivity } = require('./src/services/zetupayService');
 
 const app = express();
@@ -89,6 +91,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin', adminRoutes);
 // Marketplace Admin (partner) — separate JWT auth, not Firebase Auth.
 app.use('/api/marketplace-admin', marketplaceAdminRoutes);
+// Listings (public view increment, etc.)
+app.use('/api/listings', listingsRoutes);
 
 app.use(errorHandler);
 
@@ -97,6 +101,9 @@ app.listen(PORT, () => {
   startStatsReconciler();
   // 5h reminder / 24h flag / auto-suspend. Runs at boot and every 60 minutes.
   startOverdueSellerScheduler();
+  // Auto-complete orders after 30-min verification window / expire pending payments.
+  // Runs at boot and every 5 minutes.
+  startAutoCompleteScheduler();
   checkConnectivity().then((c) => {
     if (c.ok) {
       console.log(`[zetupay] connectivity OK (HTTP ${c.status}, ${c.elapsedMs}ms)`);

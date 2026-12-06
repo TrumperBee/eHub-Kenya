@@ -2,6 +2,7 @@ import { db } from './firebase';
 import { collection, query, where, orderBy, limit, startAfter, getDocs, getDoc, doc, addDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { countOngoingOrders } from './listingDeleteGuard';
 import { getTierFromSalesCount } from '../utils/sellerTier';
+import { BACKEND_URL } from '../utils/constants';
 
 const listingsRef = collection(db, 'listings');
 const PAGE_SIZE = 50;
@@ -152,7 +153,17 @@ export const deleteListingSoft = async (id, sellerId) => {
 };
 
 export const incrementViewCount = async (id) => {
-  return updateDoc(doc(db, 'listings', id), { viewCount: increment(1) });
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/listings/${id}/view`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!res.ok) {
+      console.warn('View increment failed:', res.status);
+    }
+  } catch (err) {
+    console.warn('View increment error:', err);
+  }
 };
 
 export const getFeaturedListings = async () => {

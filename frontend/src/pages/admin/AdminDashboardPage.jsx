@@ -35,6 +35,14 @@ import {
   Upload,
   Plus,
   X,
+  Shield,
+  Trash2,
+  Lock,
+  Eye,
+  EyeOff,
+  Edit3,
+  UserCog,
+  AlertTriangle,
 } from 'lucide-react';
 
 const TABS = [
@@ -47,6 +55,7 @@ const TABS = [
   { id: 'disputes', label: 'Disputes', icon: Scale },
   { id: 'drops', label: 'Friday Drops', icon: Flame },
   { id: 'upload', label: 'Upload Account', icon: Upload },
+  { id: 'marketplace-admins', label: 'Marketplace Admins', icon: UserCog },
   { id: 'developer', label: 'Developer Settings', icon: Settings },
 ];
 
@@ -471,6 +480,379 @@ Guarantee: This account's email has never been changed before. I guarantee deliv
   );
 }
 
+// Marketplace Admins Tab Component
+function MarketplaceAdminsTab() {
+  const { currentUser } = useAuth();
+  const [admins, setAdmins] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [adminToDelete, setAdminToDelete] = useState(null);
+  const [adminToReset, setAdminToReset] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    displayName: '',
+    username: '',
+    password: '',
+    confirmPassword: '',
+  });
+  const [resetForm, setResetForm] = useState({ password: '', confirmPassword: '' });
+  const [showPassword, setShowPassword] = useState(false);
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [resetErrors, setResetErrors] = useState({});
+
+  const loadAdmins = async () => {
+    try {
+      const idToken = await currentUser.getIdToken();
+      const { data } = await axios.get(`${BACKEND_URL}/api/admin/marketplace-admins`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (data.success) {
+        setAdmins(data.admins || []);
+      }
+    } catch (err) {
+      console.error('Failed to load marketplace admins:', err);
+      toast.error('Failed to load marketplace admins');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAdmins();
+  }, [currentUser]);
+
+  const validateCreate = () => {
+    const errs = {};
+    if (!createForm.displayName.trim()) errs.displayName = 'Display name required';
+    if (!createForm.username.trim()) errs.username = 'Username required';
+    else if (createForm.username.length < 3 || createForm.username.length > 30) errs.username = 'Username must be 3-30 characters';
+    else if (!/^[a-zA-Z0-9_]+$/.test(createForm.username)) errs.username = 'Letters, numbers, underscore only';
+    if (!createForm.password) errs.password = 'Password required';
+    else if (createForm.password.length < 8) errs.password = 'Password must be at least 8 characters';
+    if (createForm.password !== createForm.confirmPassword) errs.confirmPassword = 'Passwords do not match';
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const validateReset = () => {
+    const errs = {};
+    if (!resetForm.password) errs.password = 'Password required';
+    else if (resetForm.password.length < 8) errs.password = 'Password must be at least 8 characters';
+    if (resetForm.password !== resetForm.confirmPassword) errs.confirmPassword = 'Passwords do not match';
+    setResetErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const handleCreate = async () => {
+    if (!validateCreate()) return;
+    setCreating(true);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const { data } = await axios.post(
+        `${BACKEND_URL}/api/admin/marketplace-admins/create`,
+        {
+          displayName: createForm.displayName.trim(),
+          username: createForm.username.trim(),
+          password: createForm.password,
+        },
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      if (data.success) {
+        toast.success(data.message);
+        setShowCreateModal(false);
+        setCreateForm({ displayName: '', username: '', password: '', confirmPassword: '' });
+        setShowPassword(false);
+        loadAdmins();
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to create admin');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!adminToDelete) return;
+    setDeleting(true);
+    try {
+      const idToken = await currentUser.getIdToken();
+      await axios.delete(`${BACKEND_URL}/api/admin/marketplace-admins/${adminToDelete.adminId}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      toast.success('Marketplace admin deleted');
+      setShowDeleteModal(false);
+      setAdminToDelete(null);
+      loadAdmins();
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to delete admin');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!adminToReset || !validateReset()) return;
+    setResetting(true);
+    try {
+      const idToken = await currentUser.getIdToken();
+      await axios.post(
+        `${BACKEND_URL}/api/admin/marketplace-admins/${adminToReset.adminId}/reset-password`,
+        { newPassword: resetForm.password },
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      toast.success('Password reset successfully');
+      setShowResetModal(false);
+      setAdminToReset(null);
+      setResetForm({ password: '', confirmPassword: '' });
+      setShowResetPassword(false);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Failed to reset password');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '—';
+    try {
+      return new Date(dateStr).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch {
+      return '—';
+    }
+  };
+
+  return (
+    <div className="w-full max-w-4xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-heading text-lg font-bold text-konami-text">Marketplace Admin Accounts</h3>
+          <p className="text-xs text-konami-text-muted mt-1">
+            Create and manage partner admin accounts for the /marketplace-admin portal.
+          </p>
+        </div>
+        <button onClick={() => { setCreateForm({ displayName: '', username: '', password: '', confirmPassword: '' }); setErrors({}); setShowCreateModal(true); }}
+          className="btn-primary text-sm py-2.5 flex items-center gap-2">
+          <Plus size={16} /> Create New Admin
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="card p-8 text-center">
+          <div className="w-8 h-8 border-2 border-transparent rounded-full animate-spin mx-auto" style={{ borderTopColor: '#003BFF' }} />
+          <p className="text-sm text-konami-text-muted mt-2">Loading marketplace admins...</p>
+        </div>
+      ) : admins.length === 0 ? (
+        <div className="card p-8 text-center">
+          <Shield size={36} className="mx-auto mb-3 text-konami-text-muted" />
+          <p className="font-heading text-base font-bold text-konami-text mb-2">No marketplace admins yet</p>
+          <p className="text-sm text-konami-text-muted mb-5">Create your first partner admin account to grant marketplace dashboard access.</p>
+          <button onClick={() => { setCreateForm({ displayName: '', username: '', password: '', confirmPassword: '' }); setErrors({}); setShowCreateModal(true); }}
+            className="btn-primary inline-flex items-center gap-2 text-sm">
+            <Plus size={16} /> Create First Admin
+          </button>
+        </div>
+      ) : (
+        <div className="card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-konami-mid-gray">
+                  <th className="text-left p-4 font-heading text-xs font-bold uppercase tracking-wider text-konami-text-muted">Display Name</th>
+                  <th className="text-left p-4 font-heading text-xs font-bold uppercase tracking-wider text-konami-text-muted">Username</th>
+                  <th className="text-left p-4 font-heading text-xs font-bold uppercase tracking-wider text-konami-text-muted">Created</th>
+                  <th className="text-right p-4 font-heading text-xs font-bold uppercase tracking-wider text-konami-text-muted">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {admins.map((admin) => (
+                  <tr key={admin.adminId} className="border-b border-konami-mid-gray/50 hover:bg-konami-light-gray/30">
+                    <td className="p-4 text-sm font-medium text-konami-text">{admin.displayName || '—'}</td>
+                    <td className="p-4 text-sm text-konami-text font-mono">{admin.username}</td>
+                    <td className="p-4 text-sm text-konami-text-muted">{formatDate(admin.createdAt)}</td>
+                    <td className="p-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => { setAdminToReset(admin); setResetForm({ password: '', confirmPassword: '' }); setResetErrors({}); setShowResetModal(true); }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-konami-blue text-konami-blue hover:bg-konami-blue hover:text-white transition-colors"
+                        >
+                          <Lock size={13} /> Reset Password
+                        </button>
+                        <button
+                          onClick={() => { setAdminToDelete(admin); setShowDeleteModal(true); }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-400 text-red-400 hover:bg-red-400 hover:text-white transition-colors"
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Create Admin Modal */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowCreateModal(false)}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading text-lg font-bold text-konami-text">Create Marketplace Admin</h3>
+              <button onClick={() => setShowCreateModal(false)} className="text-konami-text-muted hover:text-konami-text"><X size={20} /></button>
+            </div>
+            <p className="text-xs text-konami-text-muted">Share the username and password with your partner. They will log in at /marketplace-admin.</p>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">Display Name</label>
+              <input
+                type="text"
+                value={createForm.displayName}
+                onChange={(e) => setCreateForm(p => ({ ...p, displayName: e.target.value }))}
+                className="input-field"
+                placeholder="e.g. John Partner"
+              />
+              {errors.displayName && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{errors.displayName}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">Username <span className="text-xs font-normal" style={{ color: '#6B7280' }}> (3-30 chars, letters/numbers/_)</span></label>
+              <input
+                type="text"
+                value={createForm.username}
+                onChange={(e) => setCreateForm(p => ({ ...p, username: e.target.value }))}
+                className="input-field"
+                placeholder="e.g. john_partner"
+              />
+              {errors.username && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{errors.username}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">Password <span className="text-xs font-normal" style={{ color: '#6B7280' }}> (8+ chars)</span></label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={createForm.password}
+                  onChange={(e) => setCreateForm(p => ({ ...p, password: e.target.value }))}
+                  className="input-field pr-12"
+                  placeholder="Enter password"
+                />
+                <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-konami-text-muted hover:text-konami-text">
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {errors.password && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{errors.password}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">Confirm Password</label>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={createForm.confirmPassword}
+                onChange={(e) => setCreateForm(p => ({ ...p, confirmPassword: e.target.value }))}
+                className="input-field"
+                placeholder="Confirm password"
+              />
+              {errors.confirmPassword && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{errors.confirmPassword}</p>}
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <button onClick={() => setShowCreateModal(false)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold border border-konami-mid-gray text-konami-text hover:bg-konami-light-gray">
+                Cancel
+              </button>
+              <button onClick={handleCreate} disabled={creating} className="flex-1 py-2.5 rounded-xl text-sm font-heading font-bold uppercase tracking-wide bg-[#FFF100] text-gray-900 hover:bg-yellow-300 disabled:opacity-60">
+                {creating ? 'Creating...' : 'Create Account'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Password Modal */}
+      {showResetModal && adminToReset && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => { setShowResetModal(false); setAdminToReset(null); }}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading text-lg font-bold text-konami-text">Reset Password</h3>
+              <button onClick={() => { setShowResetModal(false); setAdminToReset(null); }} className="text-konami-text-muted hover:text-konami-text"><X size={20} /></button>
+            </div>
+            <p className="text-xs text-konami-text-muted">Resetting password for <strong>{adminToReset.displayName}</strong> (@{adminToReset.username})</p>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">New Password <span className="text-xs font-normal" style={{ color: '#6B7280' }}> (8+ chars)</span></label>
+              <div className="relative">
+                <input
+                  type={showResetPassword ? 'text' : 'password'}
+                  value={resetForm.password}
+                  onChange={(e) => setResetForm(p => ({ ...p, password: e.target.value }))}
+                  className="input-field pr-12"
+                  placeholder="Enter new password"
+                />
+                <button type="button" onClick={() => setShowResetPassword(!showResetPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-konami-text-muted hover:text-konami-text">
+                  {showResetPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {resetErrors.password && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{resetErrors.password}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-konami-text-muted mb-1.5">Confirm New Password</label>
+              <input
+                type={showResetPassword ? 'text' : 'password'}
+                value={resetForm.confirmPassword}
+                onChange={(e) => setResetForm(p => ({ ...p, confirmPassword: e.target.value }))}
+                className="input-field"
+                placeholder="Confirm new password"
+              />
+              {resetErrors.confirmPassword && <p className="text-xs mt-1" style={{ color: '#C8102E' }}>{resetErrors.confirmPassword}</p>}
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <button onClick={() => { setShowResetModal(false); setAdminToReset(null); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold border border-konami-mid-gray text-konami-text hover:bg-konami-light-gray">
+                Cancel
+              </button>
+              <button onClick={handleReset} disabled={resetting} className="flex-1 py-2.5 rounded-xl text-sm font-heading font-bold uppercase tracking-wide bg-[#FFF100] text-gray-900 hover:bg-yellow-300 disabled:opacity-60">
+                {resetting ? 'Resetting...' : 'Reset Password'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteModal && adminToDelete && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => { setShowDeleteModal(false); setAdminToDelete(null); }}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: '#FEE2E2', color: '#C8102E' }}>
+                <AlertTriangle size={18} />
+              </span>
+              <div>
+                <h3 className="font-heading text-lg font-bold text-konami-text">Delete Marketplace Admin?</h3>
+                <p className="text-xs text-konami-text-muted">This action cannot be undone.</p>
+              </div>
+            </div>
+            <p className="text-sm text-konami-text">Are you sure you want to delete <strong>{adminToDelete.displayName}</strong> (@{adminToDelete.username})? They will no longer be able to access the marketplace admin dashboard.</p>
+            <div className="flex gap-3 pt-2">
+              <button onClick={() => { setShowDeleteModal(false); setAdminToDelete(null); }} className="flex-1 py-2.5 rounded-xl text-sm font-semibold border border-konami-mid-gray text-konami-text hover:bg-konami-light-gray">
+                Cancel
+              </button>
+              <button onClick={handleDelete} disabled={deleting} className="flex-1 py-2.5 rounded-xl text-sm font-heading font-bold uppercase tracking-wide bg-red-500 text-white hover:bg-red-600 disabled:opacity-60">
+                {deleting ? 'Deleting...' : 'Delete Admin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AdminDashboardPage() {
   const { currentUser } = useAuth();
   const { count: openDisputes } = useOpenDisputeCount();
@@ -705,6 +1087,7 @@ export default function AdminDashboardPage() {
           {tab === 'disputes' && <AdminDisputesPage embedded />}
           {tab === 'drops' && <AdminFridayDropsPage embedded />}
           {tab === 'upload' && <UploadAccountTab />}
+          {tab === 'marketplace-admins' && <MarketplaceAdminsTab />}
           {tab === 'developer' && <DeveloperSettingsTab />}
         </section>
       </div>

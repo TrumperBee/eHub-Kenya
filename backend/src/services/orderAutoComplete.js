@@ -1,0 +1,313 @@
+const { adminDb, admin } = require('./firebaseAdmin');
+const { canonicalStatus } = require('./orderStateMachine');
+const { verificationStartMs, verificationDeadlineMs, verificationStatusAt } = require('./verificationWindow');
+const { sellerCompletedSalePatch } = require('./sellerSalesCount');
+const { sendPushToUser } = require('./pushService');
+const logger = require('../utils/logger');
+
+const AUTO_COMPLETE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const PAYMENT_EXPIRY_MS = 30 * 60 * 1000; // 30 minutes
+
+let autoCompleteTimer = null;
+let autoCompleteRunning = false;
+
+const serverTimestamp = () => admin.firestore.FieldValue.serverTimestamp();
+
+const sellerCompletedSaleUpdate = () => sellerCompletedSalePatch({
+  increment: (value) => admin.firestore.FieldValue.increment(value),
+  serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+});
+
+/**
+ * Create in-app notification for a user.
+ */
+async function createNotification({ userId, title, message, type, orderId }) {
+  try {
+    if (!userId) return;
+    await adminDb.collection('notifications').add({
+      userId,
+      title,
+      message,
+      type,
+      orderId: orderId || null,
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    logger.warn(`autoComplete notification write failed: ${err.message}`);
+  }
+}
+
+/**
+ * Auto-complete orders where the 30-minute verification window has expired.
+ * Runs every 5 minutes.
+ * 
+ * Eligibility:
+ * - Order status is 'awaiting_seller_delivery' or 'credentials_submitted'
+ * - verificationStartedAt exists (buyer clicked "Show Password")
+ * - verification window has expired (now >= verificationStartedAt + 30 min)
+ * - No open dispute
+ */
+async function autoCompleteExpiredVerificationOrders({ nowMs = Date.now(), limit = 100 } = {}) {
+  const results = { scanned: 0, completed: 0, failed: 0 };
+
+  // Query orders in awaiting_seller_delivery or credentials_submitted with verification started
+  const snap = await adminDb
+    .collection('orders')
+    .where('status', 'in', ['awaiting_seller_delivery', 'credentials_submitted'])
+    .limit(limit)
+    .get();
+
+  results.scanned = snap.size;
+
+  for (const doc of snap.docs) {
+    const order = { id: doc.id, ...doc.data() };
+    
+    // Check if verification window has expired
+    const vStatus = verificationStatusAt(order, nowMs);
+    if (vStatus !== 'expired') {
+      continue; // Window not started or still active
+    }
+
+    // Check for open dispute
+    const disputeStatus = (order.disputeStatus || '').toLowerCase();
+    if (disputeStatus === 'open' || disputeStatus === 'under_review') {
+      continue; // Dispute open, don't auto-complete
+    }
+
+    try {
+      await adminDb.runTransaction(async (tx) => {
+        const freshSnap = await tx.get(doc.ref);
+        if (!freshSnap.exists) return;
+        const freshOrder = freshSnap.data();
+
+        // Re-check eligibility inside transaction
+        const freshVStatus = verificationStatusAt(freshOrder, nowMs);
+        if (freshVStatus !== 'expired') return;
+
+        const freshDisputeStatus = (freshOrder.disputeStatus || '').toLowerCase();
+        if (freshDisputeStatus === 'open' || freshDisputeStatus === 'under_review') return;
+
+        const freshCanonicalStatus = canonicalStatus(freshOrder.status);
+        if (!['awaiting_seller_delivery', 'credentials_submitted'].includes(freshCanonicalStatus)) return;
+
+        // Auto-complete the order
+        tx.update(doc.ref, {
+          status: 'completed',
+          escrowStatus: 'released',
+          payoutStatus: freshOrder.payoutStatus === 'paid' ? 'paid' : 'payout_pending_admin_manual',
+          autoCompletedAt: serverTimestamp(),
+          autoCompletedBy: 'system-verification-window',
+          updatedAt: serverTimestamp(),
+        });
+
+        if (freshOrder.listingId) {
+          tx.update(adminDb.collection('listings').doc(freshOrder.listingId), {
+            status: 'sold',
+            reservedById: admin.firestore.FieldValue.delete(),
+            reservedAt: admin.firestore.FieldValue.delete(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (freshOrder.sellerId) {
+          tx.update(
+            adminDb.collection('users').doc(freshOrder.sellerId),
+            sellerCompletedSaleUpdate()
+          );
+        }
+
+        results.completed += 1;
+      });
+
+      // Send notifications after transaction commits
+      const orderSnap = await doc.ref.get();
+      const freshOrder = orderSnap.data();
+
+      await Promise.allSettled([
+        createNotification({
+          userId: freshOrder.buyerId,
+          title: 'Order Auto-Completed',
+          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" has been automatically completed. If you have issues, contact admin immediately.`,
+          type: 'alert',
+          orderId: doc.id,
+        }),
+        createNotification({
+          userId: freshOrder.sellerId,
+          title: 'Order Completed',
+          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" is complete. Payout will be sent to your M-Pesa shortly.`,
+          type: 'payment',
+          orderId: doc.id,
+        }),
+        sendPushToUser(freshOrder.buyerId, {
+          title: 'Order Auto-Completed',
+          body: 'Your order was automatically completed. Contact admin if you have issues.',
+          url: `/orders/${doc.id}`,
+        }),
+        sendPushToUser(freshOrder.sellerId, {
+          title: 'Order Completed',
+          body: 'Payout will be sent to your M-Pesa shortly.',
+          url: '/transfer-room',
+        }),
+      ]);
+
+    } catch (err) {
+      results.failed += 1;
+      logger.error(`autoComplete failed for order ${doc.id}: ${err.message}`);
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Expire orders stuck in 'pending_payment' for more than 30 minutes.
+ * Releases the listing back to 'active'.
+ */
+async function expirePendingPaymentOrders({ nowMs = Date.now(), limit = 100 } = {}) {
+  const results = { scanned: 0, expired: 0, failed: 0 };
+
+  const snap = await adminDb
+    .collection('orders')
+    .where('status', '==', 'pending_payment')
+    .limit(limit)
+    .get();
+
+  results.scanned = snap.size;
+
+  for (const doc of snap.docs) {
+    const order = { id: doc.id, ...doc.data() };
+
+    // Check if order is older than 30 minutes
+    const createdAtMs = order.createdAt?.toMillis?.() ?? new Date(order.createdAt).getTime();
+    if (!Number.isFinite(createdAtMs)) continue;
+
+    if (nowMs - createdAtMs < PAYMENT_EXPIRY_MS) {
+      continue; // Not expired yet
+    }
+
+    try {
+      await adminDb.runTransaction(async (tx) => {
+        const freshSnap = await tx.get(doc.ref);
+        if (!freshSnap.exists) return;
+        const freshOrder = freshSnap.data();
+
+        // Re-check
+        const freshCreatedAtMs = freshOrder.createdAt?.toMillis?.() ?? new Date(freshOrder.createdAt).getTime();
+        if (!Number.isFinite(freshCreatedAtMs) || nowMs - freshCreatedAtMs < PAYMENT_EXPIRY_MS) return;
+
+        if (canonicalStatus(freshOrder.status) !== 'pending_payment') return;
+
+        // Mark as expired and release listing
+        tx.update(doc.ref, {
+          status: 'expired',
+          paymentStatus: 'abandoned',
+          escrowStatus: 'none',
+          expiredAt: serverTimestamp(),
+          expiredReason: 'payment_timeout',
+          updatedAt: serverTimestamp(),
+        });
+
+        if (freshOrder.listingId) {
+          tx.update(adminDb.collection('listings').doc(freshOrder.listingId), {
+            status: 'active',
+            reservedById: admin.firestore.FieldValue.delete(),
+            reservedAt: admin.firestore.FieldValue.delete(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        results.expired += 1;
+      });
+
+      // Notify buyer
+      const orderSnap = await doc.ref.get();
+      const freshOrder = orderSnap.data();
+
+      await Promise.allSettled([
+        createNotification({
+          userId: freshOrder.buyerId,
+          title: 'Order Expired',
+          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" has expired. Payment was not completed. The listing is available again.`,
+          type: 'order',
+          orderId: doc.id,
+        }),
+        sendPushToUser(freshOrder.buyerId, {
+          title: 'Order Expired',
+          body: 'Payment was not completed. The listing is available again.',
+          url: `/listing/${freshOrder.listingId}`,
+        }),
+      ]);
+
+    } catch (err) {
+      results.failed += 1;
+      logger.error(`expirePendingPayment failed for order ${doc.id}: ${err.message}`);
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Main pass: runs both auto-complete and expiry checks.
+ */
+async function runAutoCompletePass({ nowMs = Date.now(), limit = 100 } = {}) {
+  const [completeResults, expireResults] = await Promise.allSettled([
+    autoCompleteExpiredVerificationOrders({ nowMs, limit }),
+    expirePendingPaymentOrders({ nowMs, limit }),
+  ]);
+
+  return {
+    autoComplete: completeResults.status === 'fulfilled' ? completeResults.value : { error: completeResults.reason?.message },
+    expirePending: expireResults.status === 'fulfilled' ? expireResults.value : { error: expireResults.reason?.message },
+  };
+}
+
+/**
+ * Start the 5-minute interval scheduler.
+ */
+function startAutoCompleteScheduler() {
+  if (autoCompleteTimer) return autoCompleteTimer;
+
+  const tick = async () => {
+    if (autoCompleteRunning) {
+      logger.warn('autoComplete pass skipped — previous pass still running');
+      return;
+    }
+    autoCompleteRunning = true;
+    try {
+      const result = await runAutoCompletePass();
+      logger.info(
+        `autoComplete pass: verification expired ${result.autoComplete?.completed || 0} orders, ` +
+        `payment expired ${result.expirePending?.expired || 0} orders`
+      );
+    } catch (err) {
+      logger.error(`autoComplete pass crashed: ${err.message}`);
+    } finally {
+      autoCompleteRunning = false;
+    }
+  };
+
+  // Run once at boot
+  tick();
+  autoCompleteTimer = setInterval(tick, AUTO_COMPLETE_INTERVAL_MS);
+  if (typeof autoCompleteTimer.unref === 'function') autoCompleteTimer.unref();
+  return autoCompleteTimer;
+}
+
+function stopAutoCompleteScheduler() {
+  if (autoCompleteTimer) {
+    clearInterval(autoCompleteTimer);
+    autoCompleteTimer = null;
+  }
+}
+
+module.exports = {
+  AUTO_COMPLETE_INTERVAL_MS,
+  PAYMENT_EXPIRY_MS,
+  runAutoCompletePass,
+  autoCompleteExpiredVerificationOrders,
+  expirePendingPaymentOrders,
+  startAutoCompleteScheduler,
+  stopAutoCompleteScheduler,
+};

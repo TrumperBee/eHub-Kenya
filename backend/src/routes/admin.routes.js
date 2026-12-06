@@ -22,6 +22,7 @@ const { sendSellerApprovedEmail, sendSellerPayoutSentEmail } = require('../servi
 const { notifySellerPayoutSent } = require('../services/payoutNotification');
 const { sellerPayout } = require('../utils/payouts');
 const { uploadImages } = require('../services/cloudflareService');
+const bcrypt = require('bcrypt');
 
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim();
 
@@ -348,6 +349,146 @@ router.get('/sellers/approved', verifyFirebaseToken, requireAdmin, async (req, r
     sellers.sort((a, b) => (b.completedSalesCount || 0) - (a.completedSalesCount || 0));
 
     return res.json({ success: true, sellers });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/admin/marketplace-admins
+ * List all marketplace admin accounts (no password hashes)
+ */
+router.get('/marketplace-admins', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const snapshot = await adminDb.collection('marketplaceAdmins')
+      .orderBy('createdAt', 'desc')
+      .get();
+
+    const admins = [];
+    for (const doc of snapshot.docs) {
+      const data = doc.data();
+      admins.push({
+        adminId: doc.id,
+        username: data.username || '',
+        displayName: data.displayName || '',
+        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
+        permissions: data.permissions || [],
+      });
+    }
+
+    return res.json({ success: true, admins });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/admin/marketplace-admins/create
+ * Create a new marketplace admin account
+ */
+router.post('/marketplace-admins/create', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const { displayName, username, password } = req.body;
+
+    if (!displayName || !username || !password) {
+      return res.status(400).json({ success: false, error: 'Display name, username, and password required' });
+    }
+
+    if (username.length < 3 || username.length > 30) {
+      return res.status(400).json({ success: false, error: 'Username must be 3-30 characters' });
+    }
+
+    // Validate username format: letters, numbers, underscore only
+    if (!/^[a-zA-Z0-9_]+$/.test(username)) {
+      return res.status(400).json({ success: false, error: 'Username can only contain letters, numbers, and underscores' });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
+    }
+
+    const existing = await adminDb.collection('marketplaceAdmins')
+      .where('username', '==', username)
+      .limit(1)
+      .get();
+
+    if (!existing.empty) {
+      return res.status(409).json({ success: false, error: 'Username already exists' });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    const adminRef = adminDb.collection('marketplaceAdmins').doc();
+    await adminRef.set({
+      username,
+      passwordHash,
+      displayName,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      permissions: ['sellers_view', 'sellers_approve', 'orders_view', 'orders_manage', 'payouts_view', 'payouts_manage', 'overview_view', 'activity_view'],
+    });
+
+    return res.json({
+      success: true,
+      adminId: adminRef.id,
+      message: `Marketplace admin account created. Share these credentials with your partner: Username: ${username}`,
+      admin: {
+        adminId: adminRef.id,
+        username,
+        displayName,
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/admin/marketplace-admins/:adminId/reset-password
+ * Reset password for a marketplace admin
+ */
+router.post('/marketplace-admins/:adminId/reset-password', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const { adminId } = req.params;
+    const { newPassword } = req.body;
+
+    if (!newPassword || newPassword.length < 8) {
+      return res.status(400).json({ success: false, error: 'New password must be at least 8 characters' });
+    }
+
+    const adminRef = adminDb.collection('marketplaceAdmins').doc(adminId);
+    const adminDoc = await adminRef.get();
+
+    if (!adminDoc.exists) {
+      return res.status(404).json({ success: false, error: 'Marketplace admin not found' });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await adminRef.update({ passwordHash, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+
+    return res.json({ success: true, message: 'Password reset successfully' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * DELETE /api/admin/marketplace-admins/:adminId
+ * Delete a marketplace admin account
+ */
+router.delete('/marketplace-admins/:adminId', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const { adminId } = req.params;
+
+    const adminRef = adminDb.collection('marketplaceAdmins').doc(adminId);
+    const adminDoc = await adminRef.get();
+
+    if (!adminDoc.exists) {
+      return res.status(404).json({ success: false, error: 'Marketplace admin not found' });
+    }
+
+    await adminRef.delete();
+
+    return res.json({ success: true, message: 'Marketplace admin deleted' });
   } catch (err) {
     return next(err);
   }

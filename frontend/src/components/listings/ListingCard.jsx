@@ -1,7 +1,7 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useFridayDrop } from '../../context/FridayDropContext';
-import { Smartphone, Star, CircleDollarSign, BarChart3, ArrowRight, Circle, ExternalLink, Bookmark, Flame } from 'lucide-react';
+import { Smartphone, Star, CircleDollarSign, BarChart3, ArrowRight, Circle, ExternalLink, Bookmark, Flame, Eye } from 'lucide-react';
 import { PLATFORMS } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
 import { formatFridayLabel } from '../../utils/fridayUtils';
@@ -192,7 +192,7 @@ export default function ListingCard({ listing }) {
             )}
           </div>
 
-          <div className="flex items-center justify-between pt-3" style={{ borderTop: '1px solid #E0E0E0' }}>
+           <div className="flex items-center justify-between pt-3" style={{ borderTop: '1px solid #E0E0E0' }}>
             <span>
               {fridayDrop && (
                 <span className="block text-[11px] font-heading font-bold uppercase tracking-wide mb-0.5" style={{ color: '#C8102E' }}>
@@ -213,12 +213,20 @@ export default function ListingCard({ listing }) {
                 </span>
               )}
             </span>
-            <button
-              onClick={(e) => { e.stopPropagation(); handleClick(); }}
-              className="btn-primary !py-2 !px-4 text-[13px]"
-            >
-              {dropLive ? `Grab Deal` : `VIEW DEAL`} <ArrowRight size={14} />
-            </button>
+            <div className="flex items-center gap-4">
+              {listing.viewCount !== undefined && (
+                <span className="flex items-center gap-1 text-[11px] text-gray-500" title="Views">
+                  <Eye size={12} />
+                  {listing.viewCount}
+                </span>
+              )}
+              <button
+                onClick={(e) => { e.stopPropagation(); handleClick(); }}
+                className="btn-primary !py-2 !px-4 text-[13px]"
+              >
+                {dropLive ? `Grab Deal` : `VIEW DEAL`} <ArrowRight size={14} />
+              </button>
+            </div>
           </div>
         </div>
       </div>

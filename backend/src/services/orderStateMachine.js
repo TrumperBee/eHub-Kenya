@@ -1,6 +1,6 @@
 // eHub Kenya — ONE authoritative order state machine (backend side).
 //
-// The seven canonical states. Every backend transition must pass through
+// The eight canonical states. Every backend transition must pass through
 // assertValidTransition() before the Firestore write, so an impossible
 // combination (e.g. paymentStatus='pending' + status='awaiting_seller_delivery')
 // fails loudly during development instead of silently corrupting an order.
@@ -13,6 +13,7 @@
 //            disputeStatus: open | under_review | resolved
 //   STATE 6  refunded                 paymentStatus=paid      escrowStatus=refunded terminal
 //   STATE 7  cancelled                paymentStatus=abandoned escrowStatus=none     terminal
+//   STATE 8  expired                  paymentStatus=abandoned escrowStatus=none     terminal
 //
 // Legacy statuses ('payment_confirmed', 'in_transfer') were used before this
 // machine existed. They map onto canonical states; we READ them through
@@ -61,6 +62,12 @@ const STATES = {
     terminal: true,
     label: 'Cancelled',
   },
+  expired: {
+    paymentStatus: 'abandoned',
+    escrowStatus: 'none',
+    terminal: true,
+    label: 'Expired',
+  },
 };
 
 const LEGACY_STATUS_MAP = {
@@ -80,13 +87,14 @@ function canonicalStatus(status) {
  * complete or refund a stuck paid order that never received credentials.
  */
 const VALID_TRANSITIONS = {
-  pending_payment: ['awaiting_seller_delivery', 'cancelled'],
+  pending_payment: ['awaiting_seller_delivery', 'cancelled', 'expired'],
   awaiting_seller_delivery: ['credentials_submitted', 'disputed'],
   credentials_submitted: ['completed', 'disputed'],
   completed: [],
   disputed: ['completed', 'refunded'],
   refunded: [],
   cancelled: [],
+  expired: [],
 };
 
 const ADMIN_ONLY_TRANSITIONS = {

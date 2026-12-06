@@ -198,6 +198,16 @@ function VerificationCountdown({ order, paused = false }) {
   );
 }
 
+// Helper: check if the 30-minute verification window has expired (dispute window closed)
+function isDisputeWindowExpired(order) {
+  const startedMs =
+    toMillis(order?.verificationStartedAt) ??
+    toMillis(order?.credentialsRevealedAt);
+  if (startedMs == null) return false; // Window never started
+  const deadlineMs = startedMs + VERIFICATION_WINDOW_MS;
+  return Date.now() >= deadlineMs;
+}
+
 function CredentialsList({ deliveries, isSeller, orderId, revealed = null, onReveal }) {
   const [reveal, setReveal] = useState(Boolean(revealed));
   const [confirmReveal, setConfirmReveal] = useState(false);
@@ -612,7 +622,7 @@ export default function OrderDetailPage() {
   // while the backend has not yet confirmed the charge, we show a transient
   // "Confirming your payment" state instead of claiming payment is confirmed.
   const isPaid = order.paymentStatus === 'paid' || isPaidStatus(order.status);
-  const isClosed = ['completed', 'disputed', 'refunded', 'cancelled'].includes(order.status);
+  const isClosed = ['completed', 'disputed', 'refunded', 'cancelled', 'expired'].includes(order.status);
   const isConfirming = paymentSuccess && !isPaid && order.status === 'pending_payment';
   const paymentStatusConfig = isConfirming ? PAYMENT_STATUS.confirming : PAYMENT_STATUS[order.paymentStatus];
   const statusConfig = ORDER_STATUS[order.status] || {};
@@ -620,7 +630,8 @@ export default function OrderDetailPage() {
   const isBuyer = currentUser && order.buyerId === currentUser.uid;
   const isSeller = currentUser && order.sellerId === currentUser.uid;
   const canConfirmReceipt = isBuyer && buyerCanConfirm(order.status);
-  const canDispute = isBuyer && buyerCanDispute(order.status) && !['open', 'under_review'].includes(order.disputeStatus);
+  const disputeWindowExpired = isDisputeWindowExpired(order);
+  const canDispute = isBuyer && buyerCanDispute(order.status) && !['open', 'under_review'].includes(order.disputeStatus) && !disputeWindowExpired;
   const canSubmitDelivery = isSeller && sellerCanDeliver(order.status);
   const canReview = isBuyer && order.status === 'completed';
 
@@ -933,32 +944,43 @@ export default function OrderDetailPage() {
                         <VerificationCountdown order={order} paused={showConfirm || showDisputeForm} />
                       )}
 
-                      {(canConfirmReceipt || canDispute) && (
-                        <div className="flex flex-col gap-3">
-                          <div className={canConfirmReceipt && canDispute ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : ''}>
-                            {canConfirmReceipt && (
-                              <button onClick={() => setShowConfirm(true)} className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2">
-                                <Shield size={16} />
-                                Confirm Delivery
-                              </button>
-                            )}
-                            {canDispute && (
-                              <button
-                                onClick={() => { setShowDisputeForm(true); setDisputeError(''); }}
-                                className="w-full border-2 border-red-400 text-red-400 font-heading font-bold uppercase rounded-xl px-6 py-3 hover:bg-red-400/10 transition-colors flex items-center justify-center gap-2"
-                              >
-                                <AlertTriangle size={16} />
-                                Raise a Dispute
-                              </button>
-                            )}
-                          </div>
-                          {canDispute && order.status === 'awaiting_seller_delivery' && (
-                            <p className="text-xs text-konami-text-muted">
-                              Need help? You can raise a dispute while you wait for the seller.
-                            </p>
-                          )}
-                        </div>
-                      )}
+                       {(canConfirmReceipt || canDispute || disputeWindowExpired) && (
+                         <div className="flex flex-col gap-3">
+                           <div className={canConfirmReceipt && canDispute ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : ''}>
+                             {canConfirmReceipt && (
+                               <button onClick={() => setShowConfirm(true)} className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2">
+                                 <Shield size={16} />
+                                 Confirm Delivery
+                               </button>
+                             )}
+                             {canDispute && (
+                               <button
+                                 onClick={() => { setShowDisputeForm(true); setDisputeError(''); }}
+                                 className="w-full border-2 border-red-400 text-red-400 font-heading font-bold uppercase rounded-xl px-6 py-3 hover:bg-red-400/10 transition-colors flex items-center justify-center gap-2"
+                               >
+                                 <AlertTriangle size={16} />
+                                 Raise a Dispute
+                               </button>
+                             )}
+                             {disputeWindowExpired && !canDispute && (
+                               <div className="w-full border-2 border-gray-400 text-gray-400 font-heading font-bold uppercase rounded-xl px-6 py-3 flex items-center justify-center gap-2" style={{ background: '#F9FAFB' }}>
+                                 <AlertTriangle size={16} className="text-gray-500" />
+                                 Dispute Window Closed — Contact Admin
+                               </div>
+                             )}
+                           </div>
+                           {canDispute && order.status === 'awaiting_seller_delivery' && (
+                             <p className="text-xs text-konami-text-muted">
+                               Need help? You can raise a dispute while you wait for the seller.
+                             </p>
+                           )}
+                           {disputeWindowExpired && (
+                             <p className="text-xs text-center text-konami-red font-medium">
+                               The 30-minute dispute window has closed. Contact admin on WhatsApp if you have an urgent issue.
+                             </p>
+                           )}
+                         </div>
+                       )}
 
                       {canReview && !showReviewForm && (
                         <button

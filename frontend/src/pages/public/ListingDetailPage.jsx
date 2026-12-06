@@ -9,6 +9,7 @@ import { PLATFORMS } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
 import { formatFridayLabel } from '../../utils/fridayUtils';
 import { normalizeSalesCount } from '../../utils/sellerTier';
+import { formatRelativeTime } from '../../utils/formatters';
 import SellerTierBadge from '../../components/common/SellerTierBadge';
 import TierBadge from '../../components/listings/TierBadge';
 import PlayerBadge from '../../components/listings/PlayerBadge';
@@ -19,12 +20,15 @@ import SafeImage from '../../components/common/SafeImage';
 import Avatar from '../../components/common/Avatar';
 import CommentSection from '../../components/comments/CommentSection';
 import { toggleSaveListing, subscribeSavedListingIds } from '../../services/savedListingsService';
-import { ChevronDown, ChevronUp, Shield, Star, Circle, ChevronRight, Flame, ShoppingBag } from 'lucide-react';
+import { ChevronDown, ChevronUp, Shield, Star, Circle, ChevronRight, Flame, ShoppingBag, Copy, Check, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const statRows = [
+  { label: 'Division', key: 'division' },
+  { label: 'Overall Rating', key: 'overallRating' },
   { label: 'Gold Coins', key: 'goldCoins' },
   { label: 'GP', key: 'gp' },
+  { label: 'Featured Players', key: 'featuredPlayersCount', isCount: true },
 ];
 
 export default function ListingDetailPage() {
@@ -38,6 +42,8 @@ export default function ListingDetailPage() {
   const [selectedPhoto, setSelectedPhoto] = useState(0);
   const [isSaved, setIsSaved] = useState(false);
   const [sellerCompletedSalesCount, setSellerCompletedSalesCount] = useState(0);
+  const [sellerVerified, setSellerVerified] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // Subscribe to saved listings
   useEffect(() => {
@@ -64,11 +70,19 @@ export default function ListingDetailPage() {
         if (listingData.sellerId) {
           getDoc(doc(db, 'users', listingData.sellerId))
             .then((sellerSnap) => {
-              setSellerCompletedSalesCount(
-                sellerSnap.exists() ? normalizeSalesCount(sellerSnap.data()?.completedSalesCount) : 0
-              );
+              if (sellerSnap.exists()) {
+                const sellerData = sellerSnap.data();
+                setSellerCompletedSalesCount(normalizeSalesCount(sellerData?.completedSalesCount));
+                setSellerVerified(sellerData?.sellerStatus === 'approved');
+              } else {
+                setSellerCompletedSalesCount(0);
+                setSellerVerified(false);
+              }
             })
-            .catch(() => setSellerCompletedSalesCount(0));
+            .catch(() => {
+              setSellerCompletedSalesCount(0);
+              setSellerVerified(false);
+            });
         }
       }
     });
@@ -115,6 +129,17 @@ export default function ListingDetailPage() {
       toast.success(nowSaved ? 'Saved to your list' : 'Removed from saved');
     } catch {
       toast.error('Failed to save listing');
+    }
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      toast.success('Link copied!');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Failed to copy link');
     }
   };
   const platformInfo = PLATFORMS[listing.platform] || { label: listing.platform };
@@ -213,7 +238,7 @@ export default function ListingDetailPage() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 mb-4">
+              <div className="flex items-center gap-2 mb-4 flex-wrap">
                 <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-heading font-bold" style={{ background: '#003BFF' }}>
                   {(listing.sellerDisplayName || 'S')[0]}
                 </div>
@@ -224,7 +249,17 @@ export default function ListingDetailPage() {
                   </span>
                 )}
                 <SellerTierBadge count={sellerCompletedSalesCount} />
+                {sellerVerified && (
+                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-heading font-bold uppercase tracking-wider" style={{ color: '#003BFF', border: '1px solid #003BFF', background: 'rgba(0,59,255,0.08)' }}>
+                    <Shield size={10} className="fill-current" />
+                    VERIFIED SELLER
+                  </span>
+                )}
               </div>
+
+              <p className="text-xs mb-4" style={{ color: '#6B7280' }}>
+                Listed {listing.createdAt ? formatRelativeTime(listing.createdAt) : 'recently'}
+              </p>
 
               <div className="card-accent p-5">
                 <h2 className="font-heading text-base font-bold uppercase mb-3" style={{ color: '#003BFF' }}>About This Account</h2>
@@ -248,15 +283,29 @@ export default function ListingDetailPage() {
             <div className="card overflow-hidden">
               <div className="p-6">
                 <h2 className="font-heading text-base font-bold uppercase mb-4" style={{ color: '#003BFF' }}>Account Stats</h2>
-                <div className="space-y-0">
-                  {statRows.map((row, i) => (
-                    <div key={row.key} className="flex items-center justify-between py-3 px-4" style={{ background: i % 2 === 0 ? '#F5F5F5' : '#FFFFFF' }}>
-                      <span className="text-sm" style={{ color: '#6B7280' }}>{row.label}</span>
-                      <span className="text-sm font-heading font-bold" style={{ color: '#111111' }}>
-                        {listing[row.key]?.toLocaleString() || '0'}
-                      </span>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  {statRows.map((row) => {
+                    let value;
+                    if (row.isCount) {
+                      value = listing.featuredPlayers?.length || 0;
+                    } else {
+                      value = listing[row.key];
+                    }
+                    return (
+                      <div
+                        key={row.key}
+                        className="rounded-xl p-4 text-center"
+                        style={{ background: '#FFFFFF', border: '1px solid #E5E7EB' }}
+                      >
+                        <p className="text-xs font-heading font-bold uppercase tracking-wide mb-1" style={{ color: '#6B7280' }}>
+                          {row.label}
+                        </p>
+                        <p className="text-lg font-heading font-extrabold" style={{ color: '#111111' }}>
+                          {value?.toLocaleString() || '0'}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -376,6 +425,20 @@ export default function ListingDetailPage() {
                 <p className="text-white/40 text-[11px] text-center mt-1">
                   Tap to view seller profile and reviews
                 </p>
+
+                <div className="flex items-center justify-between gap-3 mb-4 pt-4" style={{ borderTop: '1px solid rgba(255,255,255,0.15)' }}>
+                  <span className="text-white/60 text-sm">
+                    {listing.viewCount || 0} view{listing.viewCount === 1 ? '' : 's'}
+                  </span>
+                  <button
+                    onClick={handleCopyLink}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40 text-white/80 hover:text-white text-xs font-medium transition-all duration-150"
+                    title="Copy listing link"
+                  >
+                    {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+                    <span>{copied ? 'Copied' : 'Share'}</span>
+                  </button>
+                </div>
 
                 {isUnavailable ? (
                   <div className="space-y-3">

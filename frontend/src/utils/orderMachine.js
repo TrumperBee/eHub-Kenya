@@ -1,6 +1,6 @@
 // eHub Kenya — SINGLE SOURCE OF TRUTH for order statuses (frontend).
 //
-// There are exactly SEVEN canonical order states. Status is the only field that
+// There are exactly EIGHT canonical order states. Status is the only field that
 // drives the UI; paymentStatus / escrowStatus / disputeStatus are supporting
 // fields that must be consistent with the state — never a parallel "second truth"
 // the UI invents on its own.
@@ -12,8 +12,9 @@
 //   completed                — paid, escrow RELEASED; terminal
 //   refunded                 — paid, escrow REFUNDED; terminal (dispute resolved)
 //   cancelled                — payment abandoned; terminal
+//   expired                  — payment not completed within 30 min; terminal
 //
-// TERMINAL = completed | refunded | cancelled. Disputed is NOT terminal: it
+// TERMINAL = completed | refunded | cancelled | expired. Disputed is NOT terminal: it
 // resolves to completed or refunded. This is the single agreed definition both
 // the frontend and backend share (backend: backend/src/services/orderStateMachine.js).
 //
@@ -47,6 +48,7 @@ export const ORDER_STATES = {
   disputed:                 { label: 'Disputed',                   color: 'text-red-500'    },
   refunded:                 { label: 'Refunded',                   color: 'text-gray-400'   },
   cancelled:                { label: 'Cancelled',                  color: 'text-gray-400'   },
+  expired:                  { label: 'Expired',                    color: 'text-gray-500'   },
 };
 
 // ORDER_STATUS is the SAME map as ORDER_STATES (identity alias): one object,
@@ -82,7 +84,7 @@ export const PAID_STATUSES = [
 ];
 
 /** Terminal states: nothing can ever happen after these. Disputed NOT terminal. */
-export const TERMINAL_STATUSES = ['completed', 'refunded', 'cancelled'];
+export const TERMINAL_STATUSES = ['completed', 'refunded', 'cancelled', 'expired'];
 
 export const isPaidStatus = (status) => PAID_STATUSES.includes(canonicalStatus(status));
 
@@ -118,13 +120,14 @@ export const adminCanResolve = (status) => {
 // ---------------------------------------------------------------------------
 
 export const VALID_TRANSITIONS = {
-  pending_payment:          ['awaiting_seller_delivery', 'cancelled'],
+  pending_payment:          ['awaiting_seller_delivery', 'cancelled', 'expired'],
   awaiting_seller_delivery: ['credentials_submitted', 'disputed'],
   credentials_submitted:    ['completed', 'disputed'],
   disputed:                 ['completed', 'refunded'],
   completed:                [],
   refunded:                 [],
   cancelled:                [],
+  expired:                  [],
 };
 
 // Admin-only arcs (escrowController.resolve / force payout / force refund).
@@ -170,6 +173,7 @@ const STATE_INVARIANTS = {
   disputed:                 { paymentStatus: 'paid',     escrowStatus: 'held' },
   refunded:                 { paymentStatus: 'paid',     escrowStatus: 'refunded' },
   cancelled:                { paymentStatus: 'abandoned',escrowStatus: 'none' },
+  expired:                  { paymentStatus: 'abandoned',escrowStatus: 'none' },
 };
 
 /**
