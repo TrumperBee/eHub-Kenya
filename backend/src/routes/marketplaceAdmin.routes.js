@@ -478,15 +478,18 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
  */
 router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
+    // Avoid composite index by querying completed orders and filtering in memory
     const snapshot = await adminDb.collection('orders')
       .where('status', '==', 'completed')
-      .where('sellerPaid', '!=', true)
       .orderBy('completedAt', 'asc')
       .get();
 
     const payouts = [];
     for (const doc of snapshot.docs) {
       const data = doc.data();
+      
+      // Skip if already paid
+      if (data.sellerPaid === true) continue;
       
       // Get seller contact info
       let sellerPhone = data.sellerPhone || '';
@@ -589,12 +592,17 @@ router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
       adminDb.collection('listings').where('status', '==', 'active').get(),
       adminDb.collection('users').where('sellerStatus', '==', 'pending').get(),
       adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfDay)).get(),
-      adminDb.collection('orders').where('status', '==', 'completed').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfDay)).get(),
+      // Avoid composite index by filtering completed orders in memory
+      adminDb.collection('orders').where('status', '==', 'completed').get(),
     ]);
 
     let revenueToday = 0;
     completedOrdersSnap.docs.forEach(doc => {
-      revenueToday += Number(doc.data().amount) || 0;
+      const data = doc.data();
+      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
+      if (createdAt >= startOfDay) {
+        revenueToday += Number(data.amount) || 0;
+      }
     });
 
     return res.json({
