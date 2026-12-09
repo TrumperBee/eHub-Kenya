@@ -47,12 +47,42 @@ function calculateFee(amount, feePercent) {
   return Math.round((Number(amount) || 0) * (feePercent / 100));
 }
 
+// The dashboard uses friendly filter names that do not always match the status
+// values stored by the order flow. Translate them before querying so a filter
+// never silently returns nothing.
+const ORDER_STATUS_FILTERS = {
+  pending: 'pending_payment',
+  awaiting_admin: 'disputed',
+  verifying: 'awaiting_seller_delivery',
+};
+
+function toTimestampMs(value) {
+  if (!value) return 0;
+  if (typeof value.toDate === 'function') return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// Consistent route error contract. Logs the failing endpoint plus the original
+// error and stack so Render logs identify the exact query/document, while the
+// client always receives parseable JSON instead of an empty 500.
+function sendRouteError(req, res, err) {
+  console.error(`[${req.method} ${req.originalUrl}] error:`, err.message, err.stack);
+  return res.status(500).json({
+    success: false,
+    message: 'Internal server error',
+    error: err.message,
+  });
+}
+
 async function getPrivateContact(uid) {
   if (!uid) return {};
   try {
     const snap = await adminDb.doc(`users/${uid}/private/contact`).get();
     return snap.exists ? snap.data() : {};
   } catch (err) {
+    console.error(`[getPrivateContact] failed for users/${uid}/private/contact:`, err.message);
     return {};
   }
 }
@@ -151,7 +181,7 @@ router.post('/login', async (req, res, next) => {
       }
     });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -166,7 +196,7 @@ router.get('/me', verifyMarketplaceAdminToken, async (req, res) => {
       admin: req.marketplaceAdmin
     });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -207,7 +237,7 @@ router.post('/change-password', verifyMarketplaceAdminToken, async (req, res, ne
 
     return res.json({ success: true, message: 'Password updated successfully' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -229,8 +259,10 @@ router.get('/sellers/pending', verifyMarketplaceAdminToken, async (req, res, nex
       const data = userSnap.exists ? userSnap.data() : {};
       const listingsSnap = await adminDb.collection('listings')
         .where('sellerId', '==', uid)
-        .where('status', '==', 'active')
         .get();
+      const activeListings = listingsSnap.docs.filter(
+        (doc) => doc.data().status === 'active'
+      );
 
       const displayName =
         data.displayName || application?.displayName || application?.desiredSellerName || '';
@@ -245,7 +277,7 @@ router.get('/sellers/pending', verifyMarketplaceAdminToken, async (req, res, nex
           application?.whatsappNumber || '',
         email: contact.email || application?.email || data.email || '',
         createdAt: createdAt?.toDate?.() ? createdAt.toDate().toISOString() : createdAt,
-        listingsCount: listingsSnap.size,
+        listingsCount: activeListings.length,
         sellerStatus: 'pending',
       });
     }
@@ -255,7 +287,7 @@ router.get('/sellers/pending', verifyMarketplaceAdminToken, async (req, res, nex
 
     return res.json({ success: true, sellers });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -291,7 +323,7 @@ router.get('/sellers/approved', verifyMarketplaceAdminToken, async (req, res, ne
 
     return res.json({ success: true, sellers });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -302,16 +334,23 @@ router.get('/sellers/approved', verifyMarketplaceAdminToken, async (req, res, ne
 router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
     const { status } = req.query;
-    let query = adminDb.collection('orders').orderBy('createdAt', 'desc').limit(100);
+    const requestedStatus =
+      status && status !== 'all' ? ORDER_STATUS_FILTERS[status] || status : null;
 
-    if (status && status !== 'all') {
-      query = query.where('status', '==', status);
-    }
+    // Avoid composite indexes: query by one field only, then sort/limit in
+    // memory. This keeps the endpoint working even before indexes are deployed.
+    const snapshot = requestedStatus
+      ? await adminDb.collection('orders').where('status', '==', requestedStatus).limit(200).get()
+      : await adminDb.collection('orders').orderBy('createdAt', 'desc').limit(100).get();
 
-    const snapshot = await query.get();
+    const docs = snapshot.docs
+      .slice()
+      .sort((a, b) => toTimestampMs(b.data().createdAt) - toTimestampMs(a.data().createdAt))
+      .slice(0, 100);
+
     const orders = [];
 
-    for (const doc of snapshot.docs) {
+    for (const doc of docs) {
       const data = doc.data();
       // Get buyer/seller usernames
       let buyerUsername = data.buyerUsername || '';
@@ -345,7 +384,7 @@ router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
 
     return res.json({ success: true, orders });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -355,15 +394,19 @@ router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
  */
 router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    // Avoid composite index by querying completed orders and filtering in memory
+    // Query completed orders only (single-field index), then sort and filter in
+    // memory so this never depends on a composite index being deployed.
     const snapshot = await adminDb.collection('orders')
       .where('status', '==', 'completed')
-      .orderBy('completedAt', 'asc')
       .get();
+
+    const completedDocs = snapshot.docs
+      .slice()
+      .sort((a, b) => toTimestampMs(a.data().completedAt) - toTimestampMs(b.data().completedAt));
 
     const feePercent = await getPlatformFeePercent();
     const payouts = [];
-    for (const doc of snapshot.docs) {
+    for (const doc of completedDocs) {
       const data = doc.data();
       
       // Skip if already paid
@@ -409,7 +452,7 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
 
     return res.json({ success: true, payouts });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -454,7 +497,7 @@ router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
       }
     });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -480,7 +523,7 @@ router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
 
     return res.json({ success: true, activity });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -651,7 +694,7 @@ router.get('/dashboard/overview', verifyMarketplaceAdminToken, async (req, res, 
       },
     });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -679,18 +722,24 @@ router.get('/dashboard/sellers', verifyMarketplaceAdminToken, async (req, res, n
       const tasks = [getPrivateContact(uid)];
       if (status === 'approved') {
         tasks.push(
-          adminDb.collection('listings').where('sellerId', '==', uid).where('status', '==', 'active').get(),
-          adminDb.collection('orders').where('sellerId', '==', uid).where('status', '==', 'completed').get()
+          adminDb.collection('listings').where('sellerId', '==', uid).get(),
+          adminDb.collection('orders').where('sellerId', '==', uid).get()
         );
       }
       const [contact, listingsSnap, ordersSnap] = await Promise.all(tasks);
-      if (listingsSnap) activeListingsCount = listingsSnap.size;
+      if (listingsSnap) {
+        activeListingsCount = listingsSnap.docs.filter(
+          (doc) => doc.data().status === 'active'
+        ).length;
+      }
       if (ordersSnap) {
-        ordersSnap.docs.forEach(o => {
-          const amount = Number(o.data().amount) || 0;
-          totalRevenue += amount;
-          totalSales++;
-        });
+        ordersSnap.docs
+          .filter((doc) => doc.data().status === 'completed')
+          .forEach((o) => {
+            const amount = Number(o.data().amount) || 0;
+            totalRevenue += amount;
+            totalSales++;
+          });
         avgRating = data.sellerRating || 0;
       }
 
@@ -765,7 +814,7 @@ router.get('/dashboard/sellers', verifyMarketplaceAdminToken, async (req, res, n
 
     return res.json({ success: true, pending, approved, suspended });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -829,7 +878,7 @@ router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, r
 
     return res.json({ success: true, message: 'Seller approved successfully' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -893,7 +942,7 @@ router.patch('/sellers/:uid/decline', verifyMarketplaceAdminToken, async (req, r
 
     return res.json({ success: true, message: 'Seller declined' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -926,7 +975,7 @@ router.patch('/sellers/:uid/suspend', verifyMarketplaceAdminToken, async (req, r
 
     return res.json({ success: true, message: 'Seller suspended' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -959,7 +1008,7 @@ router.patch('/sellers/:uid/reinstate', verifyMarketplaceAdminToken, async (req,
 
     return res.json({ success: true, message: 'Seller reinstated' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -970,18 +1019,24 @@ router.patch('/sellers/:uid/reinstate', verifyMarketplaceAdminToken, async (req,
 router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
     const { status, limit = '100' } = req.query;
-    
-    let query = adminDb.collection('orders').orderBy('createdAt', 'desc').limit(parseInt(limit));
-    
-    if (status && status !== 'all') {
-      query = query.where('status', '==', status);
-    }
+    const requestedStatus =
+      status && status !== 'all' ? ORDER_STATUS_FILTERS[status] || status : null;
+    const resultLimit = Math.min(parseInt(limit, 10) || 100, 500);
 
-    const snapshot = await query.get();
+    // Query on a single field so Firestore never asks for a composite index.
+    // Sorting and limiting happen in memory afterwards.
+    const snapshot = requestedStatus
+      ? await adminDb.collection('orders').where('status', '==', requestedStatus).limit(500).get()
+      : await adminDb.collection('orders').orderBy('createdAt', 'desc').limit(resultLimit).get();
+
+    const docs = snapshot.docs
+      .slice()
+      .sort((a, b) => toTimestampMs(b.data().createdAt) - toTimestampMs(a.data().createdAt))
+      .slice(0, resultLimit);
 
     const feePercent = await getPlatformFeePercent();
     const orders = [];
-    for (const doc of snapshot.docs) {
+    for (const doc of docs) {
       const data = doc.data();
       
       // Get buyer/seller details
@@ -989,31 +1044,33 @@ router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, ne
       let sellerUsername = data.sellerUsername || '';
       let buyerPhone = data.buyerPhone || '';
       let sellerPhone = data.sellerPhone || '';
+      let buyerEmail = data.buyerEmail || '';
+      let sellerEmail = data.sellerEmail || '';
       
       if (data.buyerId) {
-        const buyerSnap = await adminDb.doc(`users/${data.buyerId}`).get();
+        const [buyerSnap, contact] = await Promise.all([
+          adminDb.doc(`users/${data.buyerId}`).get(),
+          getPrivateContact(data.buyerId),
+        ]);
         if (buyerSnap.exists) {
           const b = buyerSnap.data();
           buyerUsername = b.username || b.displayName || '';
-          // Get phone from private contact
-          const contactSnap = await adminDb.doc(`users/${data.buyerId}/private/contact`).get();
-          if (contactSnap.exists) {
-            buyerPhone = contactSnap.data().phoneNumber || contactSnap.data().whatsappNumber || '';
-          }
+          buyerEmail = contact.email || b.email || '';
         }
+        buyerPhone = contact.phoneNumber || contact.whatsappNumber || buyerPhone;
       }
       
       if (data.sellerId) {
-        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
+        const [sellerSnap, contact] = await Promise.all([
+          adminDb.doc(`users/${data.sellerId}`).get(),
+          getPrivateContact(data.sellerId),
+        ]);
         if (sellerSnap.exists) {
           const s = sellerSnap.data();
           sellerUsername = s.username || s.displayName || '';
-          // Get phone from private contact
-          const contactSnap = await adminDb.doc(`users/${data.sellerId}/private/contact`).get();
-          if (contactSnap.exists) {
-            sellerPhone = contactSnap.data().phoneNumber || contactSnap.data().whatsappNumber || '';
-          }
+          sellerEmail = contact.email || s.email || '';
         }
+        sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerPhone;
       }
 
       const amount = Number(data.amount) || 0;
@@ -1027,11 +1084,17 @@ router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, ne
         paymentStatus: data.paymentStatus,
         buyerUsername,
         sellerUsername,
+        // Convenience aliases used by the Orders tab and detail modal.
+        buyerName: buyerUsername,
+        sellerName: sellerUsername,
         buyerPhone,
         sellerPhone,
+        buyerEmail,
+        sellerEmail,
         amount,
         fee,
         sellerAmount,
+        disputed: data.status === 'disputed',
         listingTitle: data.listingTitle || '',
         createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
         updatedAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
@@ -1051,7 +1114,7 @@ router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, ne
 
     return res.json({ success: true, orders });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1108,7 +1171,7 @@ router.post('/orders/:orderId/rule-buyer', verifyMarketplaceAdminToken, async (r
 
     return res.json({ success: true, message: 'Ruled in favor of buyer. Order refunded.' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1173,7 +1236,7 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
 
     return res.json({ success: true, message: 'Ruled in favor of seller. Order completed.' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1183,15 +1246,19 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
  */
 router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    // Query completed orders and filter in memory
+    // Query completed orders only (single-field index), then sort in memory.
+    // Filtering sellerPaid in memory also avoids a composite index.
     const snapshot = await adminDb.collection('orders')
       .where('status', '==', 'completed')
-      .orderBy('completedAt', 'asc')
       .get();
+
+    const completedDocs = snapshot.docs
+      .slice()
+      .sort((a, b) => toTimestampMs(a.data().completedAt) - toTimestampMs(b.data().completedAt));
 
     const feePercent = await getPlatformFeePercent();
     const payouts = [];
-    for (const doc of snapshot.docs) {
+    for (const doc of completedDocs) {
       const data = doc.data();
       
       // Skip if already paid
@@ -1201,17 +1268,27 @@ router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, n
       let sellerPhone = data.sellerPhone || '';
       let sellerDisplayName = data.sellerDisplayName || '';
       let sellerUsername = data.sellerUsername || '';
+      let sellerEmail = data.sellerEmail || '';
       
       if (data.sellerId) {
-        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
+        const [sellerSnap, contact] = await Promise.all([
+          adminDb.doc(`users/${data.sellerId}`).get(),
+          getPrivateContact(data.sellerId),
+        ]);
         if (sellerSnap.exists) {
           const sellerData = sellerSnap.data();
           sellerDisplayName = sellerData.displayName || sellerData.username || '';
           sellerUsername = sellerData.username || '';
-          
-          const contact = await getPrivateContact(data.sellerId);
-          sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerData.phoneNumber || sellerData.sellerPhone || '';
+          sellerEmail = contact.email || sellerData.email || '';
+          sellerPhone =
+            contact.phoneNumber ||
+            contact.whatsappNumber ||
+            sellerData.phoneNumber ||
+            sellerData.sellerPhone ||
+            sellerPhone;
         }
+        sellerPhone =
+          contact.phoneNumber || contact.whatsappNumber || sellerPhone;
       }
 
       const amount = Number(data.amount) || 0;
@@ -1224,6 +1301,14 @@ router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, n
         sellerDisplayName,
         sellerUsername,
         sellerPhone,
+        // Convenience aliases used by the Payouts tab and mark-paid modal.
+        sellerName: sellerDisplayName || sellerUsername,
+        sellerEmail,
+        mpesaPhone: sellerPhone,
+        mpesaName: sellerDisplayName,
+        platformFee: fee,
+        status: 'pending',
+        requestedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
         amount,
         fee,
         payoutAmount,
@@ -1237,7 +1322,7 @@ router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, n
 
     return res.json({ success: true, payouts, totalPending, totalFees, count: payouts.length });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1296,7 +1381,7 @@ router.post('/payouts/:orderId/mark-paid', verifyMarketplaceAdminToken, async (r
 
     return res.json({ success: true, message: 'Payout marked as paid' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1309,16 +1394,18 @@ router.get('/dashboard/listings', verifyMarketplaceAdminToken, async (req, res, 
     const { status = 'active', search } = req.query;
     const searchLower = (search || '').toLowerCase();
 
-    let query = adminDb.collection('listings').orderBy('createdAt', 'desc').limit(200);
-    
-    if (status && status !== 'all') {
-      query = query.where('status', '==', status);
-    }
+    // Query on a single field so no composite index is required.
+    const snapshot = status && status !== 'all'
+      ? await adminDb.collection('listings').where('status', '==', status).limit(200).get()
+      : await adminDb.collection('listings').orderBy('createdAt', 'desc').limit(200).get();
 
-    const snapshot = await query.get();
+    const docs = snapshot.docs
+      .slice()
+      .sort((a, b) => toTimestampMs(b.data().createdAt) - toTimestampMs(a.data().createdAt))
+      .slice(0, 200);
 
     const listings = [];
-    for (const doc of snapshot.docs) {
+    for (const doc of docs) {
       const data = doc.data();
       
       const sellerName =
@@ -1356,7 +1443,7 @@ router.get('/dashboard/listings', verifyMarketplaceAdminToken, async (req, res, 
 
     return res.json({ success: true, listings });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1385,7 +1472,7 @@ router.patch('/listings/:listingId/remove', verifyMarketplaceAdminToken, async (
 
     return res.json({ success: true, message: 'Listing removed' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1414,7 +1501,7 @@ router.patch('/listings/:listingId/flag', verifyMarketplaceAdminToken, async (re
 
     return res.json({ success: true, message: 'Listing flagged' });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 
@@ -1438,12 +1525,12 @@ router.get('/notifications', verifyMarketplaceAdminToken, async (req, res, next)
     ] = await Promise.all([
       getPendingSellerUids(),
       adminDb.collection('orders').where('status', '==', 'disputed').get(),
+      // Single-field query only; the time cutoff is applied in memory so no
+      // composite index is needed.
       adminDb.collection('orders')
         .where('status', '==', 'awaiting_seller_delivery')
-        .where('createdAt', '<=', admin.firestore.Timestamp.fromDate(fiveHoursAgo))
         .get(),
       adminDb.collection('users')
-        .where('suspended', '==', false)
         .where('warnings', '>=', 2)
         .get(),
     ]);
@@ -1481,26 +1568,33 @@ router.get('/notifications', verifyMarketplaceAdminToken, async (req, res, next)
       });
     });
     
-    staleOrdersSnap.docs.forEach(doc => {
-      notifications.push({
-        type: 'stale_order',
-        title: 'Order Stuck',
-        message: `Order #${String(doc.id).slice(0, 8).toUpperCase()} awaiting delivery >5h`,
-        time: new Date().toISOString(),
-        link: `/orders?status=awaiting_seller_delivery`,
+    staleOrdersSnap.docs
+      .filter((doc) => {
+        const createdAtMs = toTimestampMs(doc.data().createdAt);
+        return createdAtMs > 0 && createdAtMs <= fiveHoursAgo.getTime();
+      })
+      .forEach((doc) => {
+        notifications.push({
+          type: 'stale_order',
+          title: 'Order Stuck',
+          message: `Order #${String(doc.id).slice(0, 8).toUpperCase()} awaiting delivery >5h`,
+          time: new Date().toISOString(),
+          link: `/orders?status=awaiting_seller_delivery`,
+        });
       });
-    });
-    
-    warnedSellersSnap.docs.forEach(doc => {
-      const data = doc.data();
-      notifications.push({
-        type: 'seller_warning',
-        title: 'Seller Approaching Ban',
-        message: `@${data.username || data.displayName || 'unknown'} has ${data.warnings || 2} warnings`,
-        time: new Date().toISOString(),
-        link: `/sellers?tab=approved`,
+
+    warnedSellersSnap.docs
+      .filter((doc) => doc.data().suspended !== true)
+      .forEach((doc) => {
+        const data = doc.data();
+        notifications.push({
+          type: 'seller_warning',
+          title: 'Seller Approaching Ban',
+          message: `@${data.username || data.displayName || 'unknown'} has ${data.warnings || 2} warnings`,
+          time: new Date().toISOString(),
+          link: `/sellers?tab=approved`,
+        });
       });
-    });
 
     // Sort by time descending
     notifications.sort((a, b) => new Date(b.time) - new Date(a.time));
@@ -1511,7 +1605,7 @@ router.get('/notifications', verifyMarketplaceAdminToken, async (req, res, next)
       unreadCount: notifications.length,
     });
   } catch (err) {
-    return next(err);
+    return sendRouteError(req, res, err);
   }
 });
 

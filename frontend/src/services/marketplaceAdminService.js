@@ -9,7 +9,9 @@ export const clearMAToken = () => localStorage.removeItem(MA_TOKEN_KEY);
 
 const authHeaders = () => {
   const token = getMAToken();
-  if (!token) throw new Error('Not authenticated');
+  if (!token || token === 'undefined' || token === 'null') {
+    throw new Error('Not authenticated');
+  }
   return { Authorization: `Bearer ${token}` };
 };
 

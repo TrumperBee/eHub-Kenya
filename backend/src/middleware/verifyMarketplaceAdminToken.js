@@ -4,12 +4,24 @@ const { adminDb } = require('../services/firebaseAdmin');
 const MARKETPLACE_ADMIN_JWT_SECRET = process.env.MARKETPLACE_ADMIN_JWT_SECRET;
 
 async function verifyMarketplaceAdminToken(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  // Header names are case-insensitive in HTTP, but header values are not.
+  // Accept any casing of the Bearer scheme so clients sending "bearer" are
+  // not rejected with a misleading 401.
+  const authHeader = req.headers.authorization || req.headers.Authorization;
+  if (!authHeader) {
+    console.error(
+      `[marketplace-admin auth] missing authorization header for ${req.method} ${req.originalUrl}`
+    );
     return res.status(401).json({ success: false, error: 'No token provided' });
   }
 
-  const token = authHeader.split('Bearer ')[1];
+  const [scheme, token] = String(authHeader).trim().split(/\s+/);
+  if (!/^Bearer$/i.test(scheme || '') || !token) {
+    console.error(
+      `[marketplace-admin auth] unsupported authorization format for ${req.method} ${req.originalUrl}`
+    );
+    return res.status(401).json({ success: false, error: 'No token provided' });
+  }
 
   try {
     const decoded = jwt.verify(token, MARKETPLACE_ADMIN_JWT_SECRET, { maxAge: '12h' });
@@ -32,6 +44,10 @@ async function verifyMarketplaceAdminToken(req, res, next) {
     };
     next();
   } catch (err) {
+    console.error(
+      `[marketplace-admin auth] token verification failed for ${req.method} ${req.originalUrl}:`,
+      err.message
+    );
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ success: false, error: 'Token expired' });
     }
