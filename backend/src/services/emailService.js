@@ -1049,6 +1049,71 @@ async function sendSellerPayoutSentEmail({
   });
 }
 
+// Seller: their application was not approved. Uses the exact admin copy.
+async function sendSellerDeclinedEmail({ uid, email, sellerName = '' } = {}) {
+  const recipient = email || (uid ? await getUserEmail(uid) : null);
+  if (!recipient) {
+    logger.warn(`seller-declined email skipped (no email on user ${uid || 'unknown'})`);
+    return { status: 'skipped' };
+  }
+
+  const key = `seller-declined-${uid || recipient}`;
+  return runWithIdempotency(key, async () => {
+    const message =
+      'Your seller application was not approved at this time. Contact admin on WhatsApp at ' +
+      'wa.me/254713079528 for more information.';
+    return sendRaw({
+      to: recipient,
+      subject: 'eHub Market: Seller Application Update',
+      html: renderMarketLayout({
+        title: 'Seller Application Update',
+        bodyHtml:
+          bodyP(`Hi ${esc(sellerName || 'there')},`) +
+          bodyP(esc(message)),
+        cta: { url: 'https://wa.me/254713079528', label: 'Contact Admin on WhatsApp' },
+        footerHtml: MARKET_FOOTER,
+      }),
+      text: message,
+    });
+  });
+}
+
+// Seller: marketplace admin marked the manual M-Pesa payout as paid.
+async function sendMarketplacePayoutSentEmail({
+  uid,
+  orderId,
+  amount,
+  last4,
+  sellerName = '',
+} = {}) {
+  if (!uid || !orderId) return { status: 'skipped' };
+  const sellerEmail = await getUserEmail(uid);
+  if (!sellerEmail) {
+    logger.warn(`marketplace-payout-sent email skipped (no email on user ${uid})`);
+    return { status: 'skipped' };
+  }
+
+  const key = `seller-payout-sent-marketplace-${orderId}`;
+  return runWithIdempotency(key, async () => {
+    const message =
+      `Your payout of ${formatKES(amount)} has been sent to your M-Pesa number ending in ` +
+      `${last4 || '****'}. If you do not receive it within 10 minutes, contact admin on WhatsApp.`;
+    return sendRaw({
+      to: sellerEmail,
+      subject: 'eHub Market: Your payout has been sent',
+      html: renderMarketLayout({
+        title: 'Your payout has been sent',
+        bodyHtml:
+          bodyP(`Hi ${esc(sellerName || 'there')},`) +
+          bodyP(esc(message)),
+        cta: { url: `${FRONTEND_URL}/transfer-room`, label: 'Open Transfer Room' },
+        footerHtml: `Order ${esc(orderId)} &middot; ${MARKET_FOOTER}`,
+      }),
+      text: `${message}\nOpen your Transfer Room: ${FRONTEND_URL}/transfer-room`,
+    });
+  });
+}
+
 // Simple test email (admin-only).
 async function sendTestEmail(to) {
   if (!resend) return { status: 'not_configured' };
@@ -1073,6 +1138,8 @@ module.exports = {
   sendBuyerPaymentConfirmedEmail,
   sendSellerPaymentReceivedEmail,
   sendSellerApprovedEmail,
+  sendSellerDeclinedEmail,
+  sendMarketplacePayoutSentEmail,
   sendSellerPayoutSentEmail,
   sendSellerCredentialsSubmittedEmail,
   sendBuyerCredentialsReadyEmail,

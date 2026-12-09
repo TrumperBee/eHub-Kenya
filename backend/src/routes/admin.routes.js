@@ -254,7 +254,7 @@ router.post('/create-listing-as-seller', verifyFirebaseToken, requireAdmin, asyn
       return res.status(404).json({ success: false, error: 'Seller not found' });
     }
     const sellerData = sellerSnap.data();
-    if (sellerData.sellerStatus !== 'approved' || sellerData.suspended === true) {
+    if ((sellerData.sellerApproved !== true && sellerData.sellerStatus !== 'approved') || sellerData.suspended === true) {
       return res.status(400).json({ success: false, error: 'Seller must be approved and not suspended' });
     }
 
@@ -297,7 +297,8 @@ router.post('/create-listing-as-seller', verifyFirebaseToken, requireAdmin, asyn
     // Create the listing with seller's info
     const listingRef = await adminDb.collection('listings').add({
       sellerId,
-      sellerDisplayName: sellerData.sellerDisplayName || sellerData.displayName || '',
+      sellerName: sellerData.displayName || sellerData.username || '',
+      sellerUsername: sellerData.username || '',
       sellerPhotoURL: sellerData.photoURL || null,
       sellerRating: sellerData.sellerRating || 0,
       title: title.trim(),
@@ -329,7 +330,7 @@ router.post('/create-listing-as-seller', verifyFirebaseToken, requireAdmin, asyn
 router.get('/sellers/approved', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
   try {
     const snapshot = await adminDb.collection('users')
-      .where('sellerStatus', '==', 'approved')
+      .where('sellerApproved', '==', true)
       .get();
 
     const sellers = [];

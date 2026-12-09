@@ -12,7 +12,7 @@ async function verifyMarketplaceAdminToken(req, res, next) {
   const token = authHeader.split('Bearer ')[1];
 
   try {
-    const decoded = jwt.verify(token, MARKETPLACE_ADMIN_JWT_SECRET);
+    const decoded = jwt.verify(token, MARKETPLACE_ADMIN_JWT_SECRET, { maxAge: '12h' });
     
     if (decoded.role !== 'marketplace_admin') {
       return res.status(403).json({ success: false, error: 'Invalid token role' });

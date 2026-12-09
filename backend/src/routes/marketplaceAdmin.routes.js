@@ -5,11 +5,80 @@ const jwt = require('jsonwebtoken');
 const { admin, adminDb, adminAuth } = require('../services/firebaseAdmin');
 const { verifyFirebaseToken } = require('../middleware/verifyFirebaseToken');
 const { verifyMarketplaceAdminToken } = require('../middleware/verifyMarketplaceAdminToken');
-const { sellerPayout, platformFee, PLATFORM_FEE_RATE, completedAtMs } = require('../utils/payouts');
-const { sendSellerApprovedEmail } = require('../services/emailService');
+const {
+  sendSellerApprovedEmail,
+  sendSellerDeclinedEmail,
+  sendMarketplacePayoutSentEmail,
+  sendDisputeResolvedEmail,
+  getUserEmail,
+} = require('../services/emailService');
 
 const MARKETPLACE_ADMIN_JWT_SECRET = process.env.MARKETPLACE_ADMIN_JWT_SECRET;
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim();
+const PLATFORM_FEE_DOC = 'settings/platformFee';
+
+// Platform fee comes from settings/platformFee.feePercent (default 0). The
+// super admin can update that document in the Firebase Console. During the
+// current fee holiday it stays at 0 so sellers receive the full sale amount.
+async function getPlatformFeePercent() {
+  try {
+    const ref = adminDb.doc(PLATFORM_FEE_DOC);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      // Seed the document on first read so it is editable in the Firebase
+      // Console. Best effort: a failed write must never break the request.
+      await ref
+        .set({
+          feePercent: 0,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        })
+        .catch(() => {});
+      return 0;
+    }
+    const feePercent = Number(snap.data().feePercent);
+    return Number.isFinite(feePercent) && feePercent > 0 ? feePercent : 0;
+  } catch (err) {
+    console.error('Failed to read platform fee settings:', err.message);
+    return 0;
+  }
+}
+
+function calculateFee(amount, feePercent) {
+  return Math.round((Number(amount) || 0) * (feePercent / 100));
+}
+
+async function getPrivateContact(uid) {
+  if (!uid) return {};
+  try {
+    const snap = await adminDb.doc(`users/${uid}/private/contact`).get();
+    return snap.exists ? snap.data() : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+// Pending sellers live in sellerApplications (status: 'pending'). Some older
+// user documents also carry sellerStatus: 'pending', so both sources are
+// unioned to avoid hiding either cohort.
+async function getPendingSellerUids() {
+  const [applicationsSnap, usersSnap] = await Promise.all([
+    adminDb.collection('sellerApplications').where('status', '==', 'pending').get(),
+    adminDb.collection('users').where('sellerStatus', '==', 'pending').get(),
+  ]);
+  const uids = new Set();
+  applicationsSnap.docs.forEach((doc) => uids.add(doc.id));
+  usersSnap.docs.forEach((doc) => uids.add(doc.id));
+  return [...uids];
+}
+
+async function getSellerApplication(uid) {
+  try {
+    const snap = await adminDb.doc(`sellerApplications/${uid}`).get();
+    return snap.exists ? { id: snap.id, ...snap.data() } : null;
+  } catch (err) {
+    return null;
+  }
+}
 
 function isSuperAdmin(req) {
   if (!req.user || !req.user.email) return false;
@@ -36,7 +105,7 @@ function generateToken(adminId, permissions) {
   return jwt.sign(
     { role: 'marketplace_admin', adminId, permissions },
     MARKETPLACE_ADMIN_JWT_SECRET,
-    { expiresIn: '24h' }
+    { expiresIn: '12h' }
   );
 }
 
@@ -144,31 +213,40 @@ router.post('/change-password', verifyMarketplaceAdminToken, async (req, res, ne
 
 /**
  * GET /api/marketplace-admin/sellers/pending
- * Get all pending seller applications
+ * Get all pending seller applications (sellerApplications + legacy field).
  */
 router.get('/sellers/pending', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const snapshot = await adminDb.collection('users')
-      .where('sellerStatus', '==', 'pending')
-      .get();
-
+    const uids = await getPendingSellerUids();
     const sellers = [];
-    for (const doc of snapshot.docs) {
-      const data = doc.data();
-      // Get listings count
+
+    for (const uid of uids) {
+      const [userSnap, application, contact] = await Promise.all([
+        adminDb.doc(`users/${uid}`).get(),
+        getSellerApplication(uid),
+        getPrivateContact(uid),
+      ]);
+      const data = userSnap.exists ? userSnap.data() : {};
       const listingsSnap = await adminDb.collection('listings')
-        .where('sellerId', '==', doc.id)
+        .where('sellerId', '==', uid)
         .where('status', '==', 'active')
         .get();
-      
+
+      const displayName =
+        data.displayName || application?.displayName || application?.desiredSellerName || '';
+      const createdAt = data.createdAt || application?.submittedAt || null;
+
       sellers.push({
-        uid: doc.id,
-        username: data.username || data.displayName || 'Unknown',
-        displayName: data.displayName || '',
-        phoneNumber: data.phoneNumber || '',
-        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
+        uid,
+        username: data.username || displayName || 'Unknown',
+        displayName,
+        phoneNumber:
+          contact.phoneNumber || contact.whatsappNumber || data.phoneNumber ||
+          application?.whatsappNumber || '',
+        email: contact.email || application?.email || data.email || '',
+        createdAt: createdAt?.toDate?.() ? createdAt.toDate().toISOString() : createdAt,
         listingsCount: listingsSnap.size,
-        sellerStatus: data.sellerStatus || 'pending',
+        sellerStatus: 'pending',
       });
     }
 
@@ -183,24 +261,27 @@ router.get('/sellers/pending', verifyMarketplaceAdminToken, async (req, res, nex
 
 /**
  * GET /api/marketplace-admin/sellers/approved
- * Get all approved sellers
+ * Get all approved sellers. Approval is the sellerApproved flag on the user.
  */
 router.get('/sellers/approved', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
     const snapshot = await adminDb.collection('users')
-      .where('sellerStatus', '==', 'approved')
+      .where('sellerApproved', '==', true)
       .get();
 
     const sellers = [];
     for (const doc of snapshot.docs) {
       const data = doc.data();
+      const contact = await getPrivateContact(doc.id);
       sellers.push({
         uid: doc.id,
         username: data.username || data.displayName || 'Unknown',
         displayName: data.displayName || '',
-        phoneNumber: data.phoneNumber || '',
+        phoneNumber:
+          contact.phoneNumber || contact.whatsappNumber || data.phoneNumber || '',
+        email: contact.email || data.email || '',
         completedSalesCount: data.completedSalesCount || 0,
-        sellerStatus: data.sellerStatus || 'approved',
+        sellerStatus: 'approved',
         suspended: data.suspended || false,
       });
     }
@@ -209,110 +290,6 @@ router.get('/sellers/approved', verifyMarketplaceAdminToken, async (req, res, ne
     sellers.sort((a, b) => (b.completedSalesCount || 0) - (a.completedSalesCount || 0));
 
     return res.json({ success: true, sellers });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
- * PATCH /api/marketplace-admin/sellers/:uid/approve
- * Approve a seller application
- */
-router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { uid } = req.params;
-    const userRef = adminDb.doc(`users/${uid}`);
-    const userSnap = await userRef.get();
-
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, error: 'Seller not found' });
-    }
-
-    const userData = userSnap.data();
-    if (userData.sellerStatus === 'approved') {
-      return res.status(400).json({ success: false, error: 'Seller already approved' });
-    }
-
-    // Update seller status
-    await userRef.update({
-      sellerStatus: 'approved',
-      sellerApproved: true,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // Send approval email (best effort)
-    try {
-      const contactSnap = await adminDb.doc(`users/${uid}/private/contact`).get();
-      const contact = contactSnap.exists ? contactSnap.data() : {};
-      await sendSellerApprovedEmail({
-        email: contact.email || userData.email,
-        displayName: userData.displayName || userData.username || 'Seller',
-      });
-    } catch (emailErr) {
-      console.error('Approval email failed:', emailErr);
-    }
-
-    return res.json({ success: true, message: 'Seller approved successfully' });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
- * PATCH /api/marketplace-admin/sellers/:uid/decline
- * Decline a seller application
- */
-router.patch('/sellers/:uid/decline', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { uid } = req.params;
-    const userRef = adminDb.doc(`users/${uid}`);
-    const userSnap = await userRef.get();
-
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, error: 'Seller not found' });
-    }
-
-    await userRef.update({
-      sellerStatus: 'declined',
-      sellerApproved: false,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // TODO: Send decline notification email
-
-    return res.json({ success: true, message: 'Seller declined successfully' });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
- * PATCH /api/marketplace-admin/sellers/:uid/suspend
- * Suspend an approved seller
- */
-router.patch('/sellers/:uid/suspend', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { uid } = req.params;
-    const userRef = adminDb.doc(`users/${uid}`);
-    const userSnap = await userRef.get();
-
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, error: 'Seller not found' });
-    }
-
-    const userData = userSnap.data();
-    if (userData.sellerStatus !== 'approved') {
-      return res.status(400).json({ success: false, error: 'Only approved sellers can be suspended' });
-    }
-
-    await userRef.update({
-      suspended: true,
-      suspendedAt: admin.firestore.FieldValue.serverTimestamp(),
-      suspensionReason: 'Suspended by marketplace admin',
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    return res.json({ success: true, message: 'Seller suspended successfully' });
   } catch (err) {
     return next(err);
   }
@@ -373,106 +350,6 @@ router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
 });
 
 /**
- * POST /api/marketplace-admin/orders/:orderId/rule-buyer
- * Rule a disputed order in favor of the buyer
- */
-router.post('/orders/:orderId/rule-buyer', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { orderId } = req.params;
-    const orderRef = adminDb.collection('orders').doc(orderId);
-    const orderSnap = await orderRef.get();
-
-    if (!orderSnap.exists) {
-      return res.status(404).json({ success: false, error: 'Order not found' });
-    }
-
-    const orderData = orderSnap.data();
-    if (orderData.status !== 'disputed') {
-      return res.status(400).json({ success: false, error: 'Order is not disputed' });
-    }
-
-    // Refund buyer, release listing
-    await adminDb.runTransaction(async (transaction) => {
-      // Update order
-      transaction.update(orderRef, {
-        status: 'completed',
-        disputeStatus: 'resolved_buyer',
-        resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
-        resolvedBy: req.marketplaceAdmin.adminId,
-        resolution: 'ruled_in_favour_of_buyer',
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // Release listing back to active
-      if (orderData.listingId) {
-        const listingRef = adminDb.collection('listings').doc(orderData.listingId);
-        transaction.update(listingRef, {
-          status: 'active',
-          reservedById: admin.firestore.FieldValue.delete(),
-          reservedBy: admin.firestore.FieldValue.delete(),
-          reservedAt: admin.firestore.FieldValue.delete(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-    });
-
-    // TODO: Trigger buyer refund via ZetuPay
-
-    return res.json({ success: true, message: 'Ruled in favor of buyer' });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
- * POST /api/marketplace-admin/orders/:orderId/rule-seller
- * Rule a disputed order in favor of the seller
- */
-router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { orderId } = req.params;
-    const orderRef = adminDb.collection('orders').doc(orderId);
-    const orderSnap = await orderRef.get();
-
-    if (!orderSnap.exists) {
-      return res.status(404).json({ success: false, error: 'Order not found' });
-    }
-
-    const orderData = orderSnap.data();
-    if (orderData.status !== 'disputed') {
-      return res.status(400).json({ success: false, error: 'Order is not disputed' });
-    }
-
-    // Mark as completed, seller gets paid
-    await adminDb.runTransaction(async (transaction) => {
-      transaction.update(orderRef, {
-        status: 'completed',
-        disputeStatus: 'resolved_seller',
-        resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
-        resolvedBy: req.marketplaceAdmin.adminId,
-        resolution: 'ruled_in_favour_of_seller',
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // Mark listing as sold
-      if (orderData.listingId) {
-        const listingRef = adminDb.collection('listings').doc(orderData.listingId);
-        transaction.update(listingRef, {
-          status: 'sold',
-          soldAt: admin.firestore.FieldValue.serverTimestamp(),
-          soldTo: orderData.buyerId,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-    });
-
-    return res.json({ success: true, message: 'Ruled in favor of seller' });
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
  * GET /api/marketplace-admin/payouts/pending
  * Get completed orders awaiting payout
  */
@@ -484,6 +361,7 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
       .orderBy('completedAt', 'asc')
       .get();
 
+    const feePercent = await getPlatformFeePercent();
     const payouts = [];
     for (const doc of snapshot.docs) {
       const data = doc.data();
@@ -503,16 +381,14 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
           sellerDisplayName = sellerData.displayName || sellerData.username || '';
           sellerUsername = sellerData.username || '';
           
-          // Get phone from private contact
-          const contactSnap = await adminDb.doc(`users/${data.sellerId}/private/contact`).get();
-          const contact = contactSnap.exists ? contactSnap.data() : {};
+          const contact = await getPrivateContact(data.sellerId);
           sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerData.phoneNumber || sellerData.sellerPhone || '';
         }
       }
 
       const amount = Number(data.amount) || 0;
-      const fee = platformFee(amount);
-      const payoutAmount = sellerPayout(amount);
+      const fee = calculateFee(amount, feePercent);
+      const payoutAmount = amount - fee;
 
       payouts.push({
         id: doc.id,
@@ -532,6 +408,834 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
     }
 
     return res.json({ success: true, payouts });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/overview
+ * Get overview statistics
+ */
+router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    const [
+      activeListingsSnap,
+      pendingSellerUids,
+      ordersTodaySnap,
+      completedOrdersSnap,
+    ] = await Promise.all([
+      adminDb.collection('listings').where('status', '==', 'active').get(),
+      getPendingSellerUids(),
+      adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfDay)).get(),
+      // Avoid composite index by filtering completed orders in memory
+      adminDb.collection('orders').where('status', '==', 'completed').get(),
+    ]);
+
+    let revenueToday = 0;
+    completedOrdersSnap.docs.forEach(doc => {
+      const data = doc.data();
+      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
+      if (createdAt >= startOfDay) {
+        revenueToday += Number(data.amount) || 0;
+      }
+    });
+
+    return res.json({
+      success: true,
+      stats: {
+        activeListings: activeListingsSnap.size,
+        pendingApprovals: pendingSellerUids.length,
+        ordersToday: ordersTodaySnap.size,
+        revenueToday,
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/activity
+ * Get recent activity (order status changes)
+ */
+router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const snapshot = await adminDb.collection('orders')
+      .orderBy('updatedAt', 'desc')
+      .limit(20)
+      .get();
+
+    const activity = snapshot.docs.map(doc => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        message: `Order ${String(doc.id).slice(0, 8).toUpperCase()} status: ${data.status}`,
+        createdAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
+      };
+    });
+
+    return res.json({ success: true, activity });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/dashboard/overview
+ * Get all data for the Overview tab
+ */
+router.get('/dashboard/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
+    const endOfYesterday = new Date(startOfToday.getTime() - 1);
+
+    // Fetch all needed data in parallel
+    const [
+      allCompletedOrders,
+      activeListingsSnap,
+      pendingSellerUids,
+      totalUsersSnap,
+      suspendedSellersSnap,
+      ordersTodaySnap,
+      recentOrdersSnap,
+    ] = await Promise.all([
+      adminDb.collection('orders').where('status', '==', 'completed').get(),
+      adminDb.collection('listings').where('status', '==', 'active').get(),
+      getPendingSellerUids(),
+      adminDb.collection('users').get(),
+      adminDb.collection('users').where('suspended', '==', true).get(),
+      adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfToday)).get(),
+      adminDb.collection('orders').orderBy('createdAt', 'desc').limit(50).get(),
+    ]);
+
+    // Calculate revenue metrics
+    let totalRevenue = 0;
+    let revenueToday = 0;
+    let revenueYesterday = 0;
+    let ordersCompletedToday = 0;
+    let ordersCompletedYesterday = 0;
+
+    allCompletedOrders.docs.forEach(doc => {
+      const data = doc.data();
+      const amount = Number(data.amount) || 0;
+      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
+      
+      totalRevenue += amount;
+      
+      if (createdAt >= startOfToday) {
+        revenueToday += amount;
+      } else if (createdAt >= startOfYesterday && createdAt <= endOfYesterday) {
+        revenueYesterday += amount;
+      }
+    });
+
+    // Calculate orders completed today vs yesterday for trend
+    allCompletedOrders.docs.forEach(doc => {
+      const data = doc.data();
+      const completedAt = data.completedAt?.toDate?.() ? data.completedAt.toDate() : new Date(data.completedAt || data.updatedAt);
+      if (completedAt >= startOfToday) {
+        ordersCompletedToday++;
+      } else if (completedAt >= startOfYesterday && completedAt <= endOfYesterday) {
+        ordersCompletedYesterday++;
+      }
+    });
+
+    const feePercent = await getPlatformFeePercent();
+    const platformFeesEarned = calculateFee(totalRevenue, feePercent);
+    const platformFeesToday = calculateFee(revenueToday, feePercent);
+    const platformFeesYesterday = calculateFee(revenueYesterday, feePercent);
+
+    // Calculate trends
+    const revenueTrend = revenueYesterday > 0 
+      ? Math.round(((revenueToday - revenueYesterday) / revenueYesterday) * 100)
+      : (revenueToday > 0 ? 100 : 0);
+    const ordersTrend = ordersCompletedYesterday > 0
+      ? Math.round(((ordersCompletedToday - ordersCompletedYesterday) / ordersCompletedYesterday) * 100)
+      : (ordersCompletedToday > 0 ? 100 : 0);
+    const feesTrend = platformFeesYesterday > 0
+      ? Math.round(((platformFeesToday - platformFeesYesterday) / platformFeesYesterday) * 100)
+      : (platformFeesToday > 0 ? 100 : 0);
+    const approvalsTrend = pendingSellerUids.length > 0 ? 0 : 0; // Simplified
+
+    // Build activity feed from recent orders and other events
+    const activity = [];
+    
+    // Add recent order events
+    for (const doc of recentOrdersSnap.docs.slice(0, 15)) {
+      const data = doc.data();
+      const time = data.updatedAt?.toDate?.() || data.createdAt?.toDate?.() || new Date();
+      const shortId = String(doc.id).slice(0, 8).toUpperCase();
+      
+      let event = null;
+      if (data.status === 'disputed') {
+        event = { type: 'dispute', message: `⚠ Dispute raised on Order #${shortId}`, time, icon: 'alert' };
+      } else if (data.status === 'completed') {
+        event = { type: 'completed', message: `Order #${shortId} completed`, time, icon: 'check' };
+      } else if (data.status === 'awaiting_seller_delivery' && data.paymentStatus === 'paid') {
+        event = { type: 'paid', message: `Order #${shortId} paid — KES ${Number(data.amount).toLocaleString('en-KE')}`, time, icon: 'payment' };
+      } else if (data.status === 'credentials_submitted') {
+        event = { type: 'credentials', message: `@${data.sellerUsername || 'seller'} submitted credentials for Order #${shortId}`, time, icon: 'credentials' };
+      } else if (data.status === 'pending_payment') {
+        event = { type: 'created', message: `Order #${shortId} created`, time, icon: 'create' };
+      }
+      
+      if (event) activity.push(event);
+    }
+
+    // Add recent seller applications (sellerApplications + legacy pending field)
+    for (const uid of pendingSellerUids.slice(0, 10)) {
+      const [userSnap, application] = await Promise.all([
+        adminDb.doc(`users/${uid}`).get(),
+        getSellerApplication(uid),
+      ]);
+      const userData = userSnap.exists ? userSnap.data() : {};
+      const time =
+        application?.submittedAt?.toDate?.() ||
+        userData.createdAt?.toDate?.() ||
+        new Date();
+      activity.push({
+        type: 'seller_application',
+        message: `New seller application from @${
+          userData.username || userData.displayName ||
+          application?.desiredSellerName || application?.displayName || 'unknown'
+        }`,
+        time,
+        icon: 'user-plus',
+      });
+    }
+
+    // Sort activity by time descending and limit to 15
+    activity.sort((a, b) => new Date(b.time) - new Date(a.time));
+    const limitedActivity = activity.slice(0, 15).map(a => ({
+      type: a.type,
+      message: a.message,
+      icon: a.icon,
+      time: a.time.toISOString ? a.time.toISOString() : new Date(a.time).toISOString(),
+      relativeTime: formatRelativeTime(a.time),
+    }));
+
+    function formatRelativeTime(date) {
+      const diff = Date.now() - new Date(date).getTime();
+      const minutes = Math.floor(diff / 60000);
+      if (minutes < 1) return 'Just now';
+      if (minutes < 60) return `${minutes}m ago`;
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) return `${hours}h ago`;
+      const days = Math.floor(hours / 24);
+      return `${days}d ago`;
+    }
+
+    return res.json({
+      success: true,
+      kpis: {
+        totalRevenue,
+        revenueTrend,
+        platformFeesEarned,
+        feesTrend,
+        ordersToday: ordersTodaySnap.size,
+        ordersTrend,
+        pendingApprovals: pendingSellerUids.length,
+        approvalsTrend,
+      },
+      activity: limitedActivity,
+      platformHealth: {
+        activeListings: activeListingsSnap.size,
+        totalUsers: totalUsersSnap.size,
+        suspendedSellers: suspendedSellersSnap.size,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/dashboard/sellers
+ * Get sellers grouped by status for Sellers tab
+ */
+router.get('/dashboard/sellers', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { search } = req.query;
+    const searchLower = (search || '').toLowerCase();
+
+    const [pendingUids, approvedSnap, suspendedSnap] = await Promise.all([
+      getPendingSellerUids(),
+      adminDb.collection('users').where('sellerApproved', '==', true).get(),
+      adminDb.collection('users').where('suspended', '==', true).get(),
+    ]);
+
+    const buildSeller = async ({ uid, data = {}, application = null, status }) => {
+      let activeListingsCount = 0;
+      let totalRevenue = 0;
+      let totalSales = 0;
+      let avgRating = 0;
+
+      const tasks = [getPrivateContact(uid)];
+      if (status === 'approved') {
+        tasks.push(
+          adminDb.collection('listings').where('sellerId', '==', uid).where('status', '==', 'active').get(),
+          adminDb.collection('orders').where('sellerId', '==', uid).where('status', '==', 'completed').get()
+        );
+      }
+      const [contact, listingsSnap, ordersSnap] = await Promise.all(tasks);
+      if (listingsSnap) activeListingsCount = listingsSnap.size;
+      if (ordersSnap) {
+        ordersSnap.docs.forEach(o => {
+          const amount = Number(o.data().amount) || 0;
+          totalRevenue += amount;
+          totalSales++;
+        });
+        avgRating = data.sellerRating || 0;
+      }
+
+      const displayName =
+        data.displayName || application?.displayName || application?.desiredSellerName || '';
+      const createdAt = data.createdAt || application?.submittedAt || null;
+
+      const seller = {
+        uid,
+        username: data.username || displayName || '',
+        displayName,
+        phoneNumber:
+          contact.phoneNumber || contact.whatsappNumber || data.phoneNumber ||
+          data.sellerPhone || application?.whatsappNumber || '',
+        email: contact.email || application?.email || data.email || '',
+        sellerStatus: status,
+        createdAt: createdAt?.toDate?.() ? createdAt.toDate().toISOString() : createdAt,
+        approvedAt: data.sellerApprovedAt?.toDate?.() ? data.sellerApprovedAt.toDate().toISOString() : data.sellerApprovedAt,
+        suspendedAt: data.suspendedAt?.toDate?.() ? data.suspendedAt.toDate().toISOString() : data.suspendedAt,
+        suspensionReason: data.suspensionReason || '',
+        warnings: data.warnings || 0,
+        completedSalesCount: data.completedSalesCount || 0,
+        sellerRating: data.sellerRating || 0,
+        activeListingsCount,
+        totalRevenue,
+        totalSales,
+        avgRating,
+      };
+
+      // Apply search filter
+      if (searchLower) {
+        const match = seller.username.toLowerCase().includes(searchLower) ||
+                     seller.displayName.toLowerCase().includes(searchLower) ||
+                     seller.phoneNumber.includes(searchLower);
+        if (!match) return null;
+      }
+
+      return seller;
+    };
+
+    const pending = [];
+    for (const uid of pendingUids) {
+      const [userSnap, application] = await Promise.all([
+        adminDb.doc(`users/${uid}`).get(),
+        getSellerApplication(uid),
+      ]);
+      const seller = await buildSeller({
+        uid,
+        data: userSnap.exists ? userSnap.data() : {},
+        application,
+        status: 'pending',
+      });
+      if (seller) pending.push(seller);
+    }
+
+    const approved = [];
+    for (const doc of approvedSnap.docs) {
+      const seller = await buildSeller({ uid: doc.id, data: doc.data(), status: 'approved' });
+      if (seller) approved.push(seller);
+    }
+
+    const suspended = [];
+    for (const doc of suspendedSnap.docs) {
+      const seller = await buildSeller({ uid: doc.id, data: doc.data(), status: 'suspended' });
+      if (seller) suspended.push(seller);
+    }
+
+    // Sort approved by sales count desc, pending/suspended by date desc
+    approved.sort((a, b) => b.completedSalesCount - a.completedSalesCount);
+    pending.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    suspended.sort((a, b) => new Date(b.suspendedAt || b.createdAt) - new Date(a.suspendedAt || a.createdAt));
+
+    return res.json({ success: true, pending, approved, suspended });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/marketplace-admin/sellers/:uid/approve
+ * Approve a pending seller application
+ */
+router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { uid } = req.params;
+    const userRef = adminDb.doc(`users/${uid}`);
+    const [userSnap, application] = await Promise.all([
+      userRef.get(),
+      getSellerApplication(uid),
+    ]);
+
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Seller not found' });
+    }
+
+    const userData = userSnap.data();
+    if (userData.sellerApproved === true) {
+      return res.status(400).json({ success: false, error: 'Seller already approved' });
+    }
+
+    const isPending =
+      application?.status === 'pending' || userData.sellerStatus === 'pending';
+    if (!isPending) {
+      return res.status(400).json({ success: false, error: 'Seller is not pending approval' });
+    }
+
+    await userRef.update({
+      role: 'seller',
+      sellerStatus: 'approved',
+      sellerApproved: true,
+      sellerApprovedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    if (application) {
+      await adminDb.doc(`sellerApplications/${uid}`).update({
+        status: 'approved',
+        reviewedAt: admin.firestore.FieldValue.serverTimestamp(),
+        reviewedBy: req.marketplaceAdmin.adminId,
+      }).catch((err) => {
+        console.error('Seller application update failed:', err.message);
+      });
+    }
+
+    // Send approval email (best effort)
+    try {
+      await sendSellerApprovedEmail({
+        uid,
+        sellerName:
+          userData.displayName || application?.desiredSellerName ||
+          userData.username || 'Seller',
+      });
+    } catch (emailErr) {
+      console.error('Approval email failed:', emailErr);
+    }
+
+    return res.json({ success: true, message: 'Seller approved successfully' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/marketplace-admin/sellers/:uid/decline
+ * Decline a pending seller application
+ */
+router.patch('/sellers/:uid/decline', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { uid } = req.params;
+    const { reason } = req.body;
+    const userRef = adminDb.doc(`users/${uid}`);
+    const [userSnap, application, contact] = await Promise.all([
+      userRef.get(),
+      getSellerApplication(uid),
+      getPrivateContact(uid),
+    ]);
+
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Seller not found' });
+    }
+
+    const userData = userSnap.data();
+    if (userData.sellerApproved === true) {
+      return res.status(400).json({
+        success: false,
+        error: 'Approved sellers cannot be declined. Suspend the seller instead.',
+      });
+    }
+
+    await userRef.update({
+      sellerStatus: 'declined',
+      sellerApproved: false,
+      declineReason: reason || '',
+      declinedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    if (application) {
+      await adminDb.doc(`sellerApplications/${uid}`).update({
+        status: 'rejected',
+        rejectionReason: reason || '',
+        reviewedAt: admin.firestore.FieldValue.serverTimestamp(),
+        reviewedBy: req.marketplaceAdmin.adminId,
+      }).catch((err) => {
+        console.error('Seller application update failed:', err.message);
+      });
+    }
+
+    try {
+      await sendSellerDeclinedEmail({
+        uid,
+        email: contact.email || application?.email || userData.email || '',
+        sellerName:
+          userData.displayName || application?.desiredSellerName ||
+          userData.username || 'there',
+      });
+    } catch (emailErr) {
+      console.error('Decline email failed:', emailErr);
+    }
+
+    return res.json({ success: true, message: 'Seller declined' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/marketplace-admin/sellers/:uid/suspend
+ * Suspend an approved seller
+ */
+router.patch('/sellers/:uid/suspend', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { uid } = req.params;
+    const { reason } = req.body;
+    const userRef = adminDb.doc(`users/${uid}`);
+    const userSnap = await userRef.get();
+
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Seller not found' });
+    }
+
+    const userData = userSnap.data();
+    if (userData.sellerApproved !== true) {
+      return res.status(400).json({ success: false, error: 'Only approved sellers can be suspended' });
+    }
+
+    await userRef.update({
+      suspended: true,
+      suspendedAt: admin.firestore.FieldValue.serverTimestamp(),
+      suspensionReason: reason || 'Suspended by marketplace admin',
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return res.json({ success: true, message: 'Seller suspended' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/marketplace-admin/sellers/:uid/reinstate
+ * Reinstate a suspended seller
+ */
+router.patch('/sellers/:uid/reinstate', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { uid } = req.params;
+    const userRef = adminDb.doc(`users/${uid}`);
+    const userSnap = await userRef.get();
+
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Seller not found' });
+    }
+
+    const userData = userSnap.data();
+    if (!userData.suspended) {
+      return res.status(400).json({ success: false, error: 'Seller is not suspended' });
+    }
+
+    await userRef.update({
+      suspended: false,
+      suspendedAt: admin.firestore.FieldValue.delete(),
+      suspensionReason: admin.firestore.FieldValue.delete(),
+      warnings: 0,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return res.json({ success: true, message: 'Seller reinstated' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/dashboard/orders
+ * Get orders for Orders tab with filters
+ */
+router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { status, limit = '100' } = req.query;
+    
+    let query = adminDb.collection('orders').orderBy('createdAt', 'desc').limit(parseInt(limit));
+    
+    if (status && status !== 'all') {
+      query = query.where('status', '==', status);
+    }
+
+    const snapshot = await query.get();
+
+    const feePercent = await getPlatformFeePercent();
+    const orders = [];
+    for (const doc of snapshot.docs) {
+      const data = doc.data();
+      
+      // Get buyer/seller details
+      let buyerUsername = data.buyerUsername || '';
+      let sellerUsername = data.sellerUsername || '';
+      let buyerPhone = data.buyerPhone || '';
+      let sellerPhone = data.sellerPhone || '';
+      
+      if (data.buyerId) {
+        const buyerSnap = await adminDb.doc(`users/${data.buyerId}`).get();
+        if (buyerSnap.exists) {
+          const b = buyerSnap.data();
+          buyerUsername = b.username || b.displayName || '';
+          // Get phone from private contact
+          const contactSnap = await adminDb.doc(`users/${data.buyerId}/private/contact`).get();
+          if (contactSnap.exists) {
+            buyerPhone = contactSnap.data().phoneNumber || contactSnap.data().whatsappNumber || '';
+          }
+        }
+      }
+      
+      if (data.sellerId) {
+        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
+        if (sellerSnap.exists) {
+          const s = sellerSnap.data();
+          sellerUsername = s.username || s.displayName || '';
+          // Get phone from private contact
+          const contactSnap = await adminDb.doc(`users/${data.sellerId}/private/contact`).get();
+          if (contactSnap.exists) {
+            sellerPhone = contactSnap.data().phoneNumber || contactSnap.data().whatsappNumber || '';
+          }
+        }
+      }
+
+      const amount = Number(data.amount) || 0;
+      const fee = calculateFee(amount, feePercent);
+      const sellerAmount = amount - fee;
+
+      orders.push({
+        id: doc.id,
+        shortId: String(doc.id).slice(0, 8).toUpperCase(),
+        status: data.status,
+        paymentStatus: data.paymentStatus,
+        buyerUsername,
+        sellerUsername,
+        buyerPhone,
+        sellerPhone,
+        amount,
+        fee,
+        sellerAmount,
+        listingTitle: data.listingTitle || '',
+        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
+        updatedAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
+        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
+        verificationStartedAt: data.verificationStartedAt?.toDate?.() ? data.verificationStartedAt.toDate().toISOString() : data.verificationStartedAt,
+        verificationDeadline: data.verificationDeadline?.toDate?.() ? data.verificationDeadline.toDate().toISOString() : data.verificationDeadline,
+        disputeReason: data.disputeReason || '',
+        disputeDetails: data.disputeDetails || '',
+        disputeStatus: data.disputeStatus || '',
+        sellerTier: data.sellerTier || '',
+        credentials: data.delivery ? {
+          email: data.delivery.accountEmail || '',
+          password: data.delivery.accountPassword || '',
+        } : null,
+      });
+    }
+
+    return res.json({ success: true, orders });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/marketplace-admin/orders/:orderId/rule-buyer
+ * Rule in favor of buyer (refund)
+ */
+router.post('/orders/:orderId/rule-buyer', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const orderRef = adminDb.collection('orders').doc(orderId);
+    const orderSnap = await orderRef.get();
+
+    if (!orderSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+
+    const order = orderSnap.data();
+    if (order.status !== 'disputed') {
+      return res.status(400).json({ success: false, error: 'Order is not disputed' });
+    }
+
+    // Update order to refunded
+    await orderRef.update({
+      status: 'refunded',
+      escrowStatus: 'refunded',
+      disputeStatus: 'resolved',
+      disputeResolution: 'buyer_favored',
+      resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+      resolvedBy: req.marketplaceAdmin.adminId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Reactivate listing
+    if (order.listingId) {
+      await adminDb.collection('listings').doc(order.listingId).update({
+        status: 'active',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Notify buyer and seller of the outcome (best effort)
+    try {
+      const emailOrder = {
+        ...order,
+        id: orderId,
+        buyerEmail: order.buyerEmail || (order.buyerId ? await getUserEmail(order.buyerId) : null),
+      };
+      await sendDisputeResolvedEmail(emailOrder, { toRole: 'buyer', resolution: 'refunded' });
+      await sendDisputeResolvedEmail(emailOrder, { toRole: 'seller', resolution: 'refunded' });
+    } catch (emailErr) {
+      console.error(`Dispute resolution email failed for order ${orderId}:`, emailErr);
+    }
+
+    return res.json({ success: true, message: 'Ruled in favor of buyer. Order refunded.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/marketplace-admin/orders/:orderId/rule-seller
+ * Rule in favor of seller (complete order)
+ */
+router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const orderRef = adminDb.collection('orders').doc(orderId);
+    const orderSnap = await orderRef.get();
+
+    if (!orderSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+
+    const order = orderSnap.data();
+    if (order.status !== 'disputed') {
+      return res.status(400).json({ success: false, error: 'Order is not disputed' });
+    }
+
+    // Update order to completed
+    await orderRef.update({
+      status: 'completed',
+      escrowStatus: 'released',
+      disputeStatus: 'resolved',
+      disputeResolution: 'seller_favored',
+      resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+      resolvedBy: req.marketplaceAdmin.adminId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Mark listing as sold
+    if (order.listingId) {
+      await adminDb.collection('listings').doc(order.listingId).update({
+        status: 'sold',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Increment seller sales count
+    if (order.sellerId) {
+      await adminDb.collection('users').doc(order.sellerId).update({
+        completedSalesCount: admin.firestore.FieldValue.increment(1),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Notify buyer and seller of the outcome (best effort)
+    try {
+      const emailOrder = {
+        ...order,
+        id: orderId,
+        buyerEmail: order.buyerEmail || (order.buyerId ? await getUserEmail(order.buyerId) : null),
+      };
+      await sendDisputeResolvedEmail(emailOrder, { toRole: 'buyer', resolution: 'release' });
+      await sendDisputeResolvedEmail(emailOrder, { toRole: 'seller', resolution: 'release' });
+    } catch (emailErr) {
+      console.error(`Dispute resolution email failed for order ${orderId}:`, emailErr);
+    }
+
+    return res.json({ success: true, message: 'Ruled in favor of seller. Order completed.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/dashboard/payouts
+ * Get pending payouts for Payouts tab
+ */
+router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    // Query completed orders and filter in memory
+    const snapshot = await adminDb.collection('orders')
+      .where('status', '==', 'completed')
+      .orderBy('completedAt', 'asc')
+      .get();
+
+    const feePercent = await getPlatformFeePercent();
+    const payouts = [];
+    for (const doc of snapshot.docs) {
+      const data = doc.data();
+      
+      // Skip if already paid
+      if (data.sellerPaid === true) continue;
+      
+      // Get seller contact info
+      let sellerPhone = data.sellerPhone || '';
+      let sellerDisplayName = data.sellerDisplayName || '';
+      let sellerUsername = data.sellerUsername || '';
+      
+      if (data.sellerId) {
+        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
+        if (sellerSnap.exists) {
+          const sellerData = sellerSnap.data();
+          sellerDisplayName = sellerData.displayName || sellerData.username || '';
+          sellerUsername = sellerData.username || '';
+          
+          const contact = await getPrivateContact(data.sellerId);
+          sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerData.phoneNumber || sellerData.sellerPhone || '';
+        }
+      }
+
+      const amount = Number(data.amount) || 0;
+      const fee = calculateFee(amount, feePercent);
+      const payoutAmount = amount - fee;
+
+      payouts.push({
+        id: doc.id,
+        shortId: String(doc.id).slice(0, 8).toUpperCase(),
+        sellerDisplayName,
+        sellerUsername,
+        sellerPhone,
+        amount,
+        fee,
+        payoutAmount,
+        buyerUsername: data.buyerUsername || data.buyerDisplayName || '',
+        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
+      });
+    }
+
+    const totalPending = payouts.reduce((sum, p) => sum + p.payoutAmount, 0);
+    const totalFees = payouts.reduce((sum, p) => sum + p.fee, 0);
+
+    return res.json({ success: true, payouts, totalPending, totalFees, count: payouts.length });
   } catch (err) {
     return next(err);
   }
@@ -566,7 +1270,29 @@ router.post('/payouts/:orderId/mark-paid', verifyMarketplaceAdminToken, async (r
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    // TODO: Send payout confirmation email to seller
+    // Send payout confirmation email to the seller (best effort)
+    try {
+      if (orderData.sellerId) {
+        const feePercent = await getPlatformFeePercent();
+        const amount = Number(orderData.amount) || 0;
+        const payoutAmount = amount - calculateFee(amount, feePercent);
+        const contact = await getPrivateContact(orderData.sellerId);
+        const phone =
+          contact.phoneNumber || contact.whatsappNumber || orderData.sellerPhone || '';
+        const digits = String(phone).replace(/\D/g, '');
+        const last4 = digits.length >= 4 ? digits.slice(-4) : '****';
+
+        await sendMarketplacePayoutSentEmail({
+          uid: orderData.sellerId,
+          orderId,
+          amount: payoutAmount,
+          last4,
+          sellerName: orderData.sellerDisplayName || contact.displayName || '',
+        });
+      }
+    } catch (emailErr) {
+      console.error(`Payout email failed for order ${orderId}:`, emailErr);
+    }
 
     return res.json({ success: true, message: 'Payout marked as paid' });
   } catch (err) {
@@ -575,71 +1301,215 @@ router.post('/payouts/:orderId/mark-paid', verifyMarketplaceAdminToken, async (r
 });
 
 /**
- * GET /api/marketplace-admin/overview
- * Get overview statistics
+ * GET /api/marketplace-admin/dashboard/listings
+ * Get listings for Listings tab
  */
-router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
+router.get('/dashboard/listings', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const { status = 'active', search } = req.query;
+    const searchLower = (search || '').toLowerCase();
 
-    const [
-      activeListingsSnap,
-      pendingApprovalsSnap,
-      ordersTodaySnap,
-      completedOrdersSnap,
-    ] = await Promise.all([
-      adminDb.collection('listings').where('status', '==', 'active').get(),
-      adminDb.collection('users').where('sellerStatus', '==', 'pending').get(),
-      adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfDay)).get(),
-      // Avoid composite index by filtering completed orders in memory
-      adminDb.collection('orders').where('status', '==', 'completed').get(),
-    ]);
+    let query = adminDb.collection('listings').orderBy('createdAt', 'desc').limit(200);
+    
+    if (status && status !== 'all') {
+      query = query.where('status', '==', status);
+    }
 
-    let revenueToday = 0;
-    completedOrdersSnap.docs.forEach(doc => {
+    const snapshot = await query.get();
+
+    const listings = [];
+    for (const doc of snapshot.docs) {
       const data = doc.data();
-      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
-      if (createdAt >= startOfDay) {
-        revenueToday += Number(data.amount) || 0;
-      }
-    });
+      
+      const sellerName =
+        data.sellerName || data.sellerDisplayName || data.sellerUsername || '';
 
-    return res.json({
-      success: true,
-      stats: {
-        activeListings: activeListingsSnap.size,
-        pendingApprovals: pendingApprovalsSnap.size,
-        ordersToday: ordersTodaySnap.size,
-        revenueToday,
+      // Apply search filter
+      if (searchLower) {
+        const titleMatch = (data.title || '').toLowerCase().includes(searchLower);
+        const sellerMatch = sellerName.toLowerCase().includes(searchLower);
+        if (!titleMatch && !sellerMatch) continue;
       }
-    });
+
+      listings.push({
+        id: doc.id,
+        title: data.title || '',
+        sellerName,
+        sellerUsername: data.sellerUsername || data.sellerName || '',
+        sellerDisplayName: sellerName,
+        sellerTier: data.sellerTier || '',
+        price: Number(data.price) || 0,
+        status: data.status || '',
+        viewCount: data.viewCount || 0,
+        featured: data.featured || false,
+        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
+        tier: data.tier || '',
+        platform: data.platform || '',
+        goldCoins: data.goldCoins || 0,
+        gp: data.gp || 0,
+        featuredPlayers: data.featuredPlayers || [],
+        photos: data.photos || [],
+        images: data.images || data.photos || [],
+        description: data.description || '',
+      });
+    }
+
+    return res.json({ success: true, listings });
   } catch (err) {
     return next(err);
   }
 });
 
 /**
- * GET /api/marketplace-admin/activity
- * Get recent activity (order status changes)
+ * PATCH /api/marketplace-admin/listings/:listingId/remove
+ * Remove a listing (set status to 'removed')
  */
-router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
+router.patch('/listings/:listingId/remove', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const snapshot = await adminDb.collection('orders')
-      .orderBy('updatedAt', 'desc')
-      .limit(20)
-      .get();
+    const { listingId } = req.params;
+    const listingRef = adminDb.collection('listings').doc(listingId);
+    const listingSnap = await listingRef.get();
 
-    const activity = snapshot.docs.map(doc => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        message: `Order ${String(doc.id).slice(0, 8).toUpperCase()} status: ${data.status}`,
-        createdAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
-      };
+    if (!listingSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Listing not found' });
+    }
+
+    await listingRef.update({
+      status: 'removed',
+      removedAt: admin.firestore.FieldValue.serverTimestamp(),
+      removedBy: req.marketplaceAdmin.adminId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    return res.json({ success: true, activity });
+    // TODO: Send notification to seller
+
+    return res.json({ success: true, message: 'Listing removed' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/marketplace-admin/listings/:listingId/flag
+ * Flag a listing as suspicious
+ */
+router.patch('/listings/:listingId/flag', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { listingId } = req.params;
+    const listingRef = adminDb.collection('listings').doc(listingId);
+    const listingSnap = await listingRef.get();
+
+    if (!listingSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Listing not found' });
+    }
+
+    await listingRef.update({
+      flagged: true,
+      flaggedAt: admin.firestore.FieldValue.serverTimestamp(),
+      flaggedBy: req.marketplaceAdmin.adminId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // TODO: Send warning to seller
+
+    return res.json({ success: true, message: 'Listing flagged' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/notifications
+ * Get unread notifications for the bell icon
+ */
+router.get('/notifications', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    // This would ideally query a dedicated adminNotifications collection
+    // For now, compute from live data
+    
+    const now = new Date();
+    const fiveHoursAgo = new Date(now.getTime() - 5 * 60 * 60 * 1000);
+    
+    const [
+      pendingSellerUids,
+      disputedOrdersSnap,
+      staleOrdersSnap,
+      warnedSellersSnap,
+    ] = await Promise.all([
+      getPendingSellerUids(),
+      adminDb.collection('orders').where('status', '==', 'disputed').get(),
+      adminDb.collection('orders')
+        .where('status', '==', 'awaiting_seller_delivery')
+        .where('createdAt', '<=', admin.firestore.Timestamp.fromDate(fiveHoursAgo))
+        .get(),
+      adminDb.collection('users')
+        .where('suspended', '==', false)
+        .where('warnings', '>=', 2)
+        .get(),
+    ]);
+
+    const notifications = [];
+    
+    for (const uid of pendingSellerUids) {
+      const [userSnap, application] = await Promise.all([
+        adminDb.doc(`users/${uid}`).get(),
+        getSellerApplication(uid),
+      ]);
+      const data = userSnap.exists ? userSnap.data() : {};
+      const submittedAt =
+        application?.submittedAt?.toDate?.() || data.createdAt?.toDate?.() || new Date();
+      notifications.push({
+        type: 'seller_application',
+        title: 'New Seller Application',
+        message: `@${
+          data.username || data.displayName ||
+          application?.desiredSellerName || application?.displayName || 'unknown'
+        } applied to be a seller`,
+        time: submittedAt.toISOString(),
+        link: '/sellers?tab=pending',
+      });
+    }
+    
+    disputedOrdersSnap.docs.forEach(doc => {
+      const data = doc.data();
+      notifications.push({
+        type: 'dispute',
+        title: 'Dispute Raised',
+        message: `Order #${String(doc.id).slice(0, 8).toUpperCase()} has a dispute`,
+        time: data.disputedAt?.toDate?.() ? data.disputedAt.toDate().toISOString() : new Date().toISOString(),
+        link: `/orders?status=disputed`,
+      });
+    });
+    
+    staleOrdersSnap.docs.forEach(doc => {
+      notifications.push({
+        type: 'stale_order',
+        title: 'Order Stuck',
+        message: `Order #${String(doc.id).slice(0, 8).toUpperCase()} awaiting delivery >5h`,
+        time: new Date().toISOString(),
+        link: `/orders?status=awaiting_seller_delivery`,
+      });
+    });
+    
+    warnedSellersSnap.docs.forEach(doc => {
+      const data = doc.data();
+      notifications.push({
+        type: 'seller_warning',
+        title: 'Seller Approaching Ban',
+        message: `@${data.username || data.displayName || 'unknown'} has ${data.warnings || 2} warnings`,
+        time: new Date().toISOString(),
+        link: `/sellers?tab=approved`,
+      });
+    });
+
+    // Sort by time descending
+    notifications.sort((a, b) => new Date(b.time) - new Date(a.time));
+
+    return res.json({ 
+      success: true, 
+      notifications: notifications.slice(0, 20),
+      unreadCount: notifications.length,
+    });
   } catch (err) {
     return next(err);
   }

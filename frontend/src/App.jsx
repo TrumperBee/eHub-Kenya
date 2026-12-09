@@ -56,6 +56,7 @@ import AdminFridayDropsPage from './pages/admin/AdminFridayDropsPage';
 
 import MALoginPage from './pages/admin/MALoginPage';
 import MADashboardPage from './pages/admin/MADashboardPage';
+import MarketplaceAdminLayout from './components/admin/MarketplaceAdminLayout';
 
 import SellerApplicationPage from './pages/SellerApplicationPage';
 import PushPermissionBanner from './components/notifications/PushPermissionBanner';
@@ -270,12 +271,12 @@ function AppContent() {
             <Route path="/marketplace-admin" element={
               <MAProvider><MALoginPage /></MAProvider>
             } />
-            <Route path="/marketplace-admin/dashboard" element={
-              <MAProvider><MADashboardPage /></MAProvider>
-            } />
-            <Route path="/marketplace-admin/*" element={
-              <MAProvider><MADashboardPage /></MAProvider>
-            } />
+            <Route element={
+              <MAProvider><MarketplaceAdminLayout /></MAProvider>
+            }>
+              <Route path="/marketplace-admin/dashboard" element={<MADashboardPage />} />
+              <Route path="/marketplace-admin/dashboard/*" element={<MADashboardPage />} />
+            </Route>
 
             <Route path="*" element={<PageLayout><HomePage /></PageLayout>} />
             </Routes>

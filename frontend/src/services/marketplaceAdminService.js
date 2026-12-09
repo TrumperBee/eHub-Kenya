@@ -39,6 +39,24 @@ export const changeMAPassword = async (currentPassword, newPassword) => {
   return data;
 };
 
+// Dashboard endpoints
+export const getDashboardOverview = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/dashboard/overview`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getDashboardSellers = async (search) => {
+  const params = search ? { search } : {};
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/dashboard/sellers`,
+    { headers: authHeaders(), params }
+  );
+  return data;
+};
+
 export const approveSeller = async (uid) => {
   const { data } = await axios.patch(
     `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/approve`,
@@ -48,44 +66,37 @@ export const approveSeller = async (uid) => {
   return data;
 };
 
-export const declineSeller = async (uid) => {
+export const declineSeller = async (uid, reason) => {
   const { data } = await axios.patch(
     `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/decline`,
-    {},
+    { reason },
     { headers: authHeaders() }
   );
   return data;
 };
 
-export const getPendingSellers = async () => {
-  const { data } = await axios.get(
-    `${BACKEND_URL}/api/marketplace-admin/sellers/pending`,
-    { headers: authHeaders() }
-  );
-  return data;
-};
-
-export const getApprovedSellers = async () => {
-  const { data } = await axios.get(
-    `${BACKEND_URL}/api/marketplace-admin/sellers/approved`,
-    { headers: authHeaders() }
-  );
-  return data;
-};
-
-export const suspendSeller = async (uid) => {
+export const suspendSeller = async (uid, reason) => {
   const { data } = await axios.patch(
     `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/suspend`,
+    { reason },
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const reinstateSeller = async (uid) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/${uid}/reinstate`,
     {},
     { headers: authHeaders() }
   );
   return data;
 };
 
-export const getOrders = async (status) => {
+export const getDashboardOrders = async (status) => {
   const params = status ? { status } : {};
   const { data } = await axios.get(
-    `${BACKEND_URL}/api/marketplace-admin/orders`,
+    `${BACKEND_URL}/api/marketplace-admin/dashboard/orders`,
     { headers: authHeaders(), params }
   );
   return data;
@@ -109,9 +120,9 @@ export const ruleInFavourOfSeller = async (orderId) => {
   return data;
 };
 
-export const getPendingPayouts = async () => {
+export const getDashboardPayouts = async () => {
   const { data } = await axios.get(
-    `${BACKEND_URL}/api/marketplace-admin/payouts/pending`,
+    `${BACKEND_URL}/api/marketplace-admin/dashboard/payouts`,
     { headers: authHeaders() }
   );
   return data;
@@ -122,6 +133,77 @@ export const markPayoutPaid = async (orderId) => {
     `${BACKEND_URL}/api/marketplace-admin/payouts/${orderId}/mark-paid`,
     {},
     { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getDashboardListings = async (status, search) => {
+  const params = {};
+  if (status && status !== 'all') params.status = status;
+  if (search) params.search = search;
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/dashboard/listings`,
+    { headers: authHeaders(), params }
+  );
+  return data;
+};
+
+export const removeListing = async (listingId) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/listings/${listingId}/remove`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const flagListing = async (listingId) => {
+  const { data } = await axios.patch(
+    `${BACKEND_URL}/api/marketplace-admin/listings/${listingId}/flag`,
+    {},
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getNotifications = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/notifications`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+// Legacy exports for backward compatibility
+export const getPendingSellers = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/pending`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getApprovedSellers = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/sellers/approved`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getPendingPayouts = async () => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/payouts/pending`,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const getOrders = async (status) => {
+  const params = status ? { status } : {};
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/orders`,
+    { headers: authHeaders(), params }
   );
   return data;
 };
