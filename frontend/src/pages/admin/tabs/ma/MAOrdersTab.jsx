@@ -1,104 +1,156 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
+import {
+  CopyButton,
+  EmptyState,
+  ErrorState,
+  Icon,
+  Skeleton,
+  StatusBadge,
+  T,
+  elapsedLabel,
+} from '../../components/MAUI';
 
-function OrderCard({ order, onClick, onRuleBuyer, onRuleSeller, statusStyles }) {
-  const status = order.status || 'pending';
-  const isDisputed = order.disputed;
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'All' },
+  { value: 'pending_payment', label: 'Pending payment' },
+  { value: 'awaiting_seller_delivery', label: 'Awaiting delivery' },
+  { value: 'credentials_submitted', label: 'Credentials submitted' },
+  { value: 'disputed', label: 'Disputed' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'payment_failed', label: 'Payment failed' },
+  { value: 'expired', label: 'Expired' },
+  { value: 'refunded', label: 'Refunded' },
+];
 
-  return (
-    <button
-      onClick={() => onClick(order)}
-      className="w-full p-4 rounded-xl text-left transition-colors hover:bg-white/5" style={{ border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.03)' }}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap mb-2">
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${statusStyles[status] || statusStyles.pending}`}>
-              {isDisputed ? 'Disputed' : status}
-            </span>
-            {order.disputed && <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-orange-500/20 text-orange-400">Dispute</span>}
-            <span className="text-white/40 text-[11px] ml-auto">{order.id?.slice(0, 8)}...</span>
-          </div>
-          <div className="flex items-center gap-3 text-sm text-white/70 flex-wrap">
-            <span className="truncate">{order.listingTitle || 'Unknown Account'}</span>
-            <span className="font-heading font-bold">{formatKES(order.amount || 0)}</span>
-            <span>{order.buyerName || 'Unknown Buyer'}</span>
-            <span>→</span>
-            <span>{order.sellerName || 'Unknown Seller'}</span>
-          </div>
-          <p className="text-white/40 text-[11px] mt-1">{new Date(order.createdAt || Date.now()).toLocaleString()}</p>
-        </div>
-        {(status === 'disputed' || status === 'awaiting_admin') && (
-          <div className="flex gap-2 shrink-0">
-            <button onClick={(e) => { e.stopPropagation(); onRuleBuyer(order.id); }} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-green-500/20 text-green-400 hover:bg-green-500/30 transition-colors">Rule Buyer</button>
-            <button onClick={(e) => { e.stopPropagation(); onRuleSeller(order.id); }} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors">Rule Seller</button>
-          </div>
-        )}
-      </div>
-    </button>
-  );
+const FIVE_HOURS = 5 * 60 * 60 * 1000;
+
+function deliveryCountdown(order, now) {
+  if (order.status !== 'awaiting_seller_delivery') return null;
+  const startValue = order.paidAt || order.createdAt;
+  if (!startValue) return null;
+  const start = new Date(startValue).getTime();
+  if (Number.isNaN(start)) return null;
+  const remaining = start + FIVE_HOURS - now;
+  const minutes = Math.max(0, Math.ceil(Math.abs(remaining) / 60000));
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  const label = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+  return {
+    overdue: remaining <= 0,
+    approaching: remaining <= 2 * 60 * 60 * 1000,
+    text: remaining <= 0 ? `Overdue by ${label}` : `${label} until 5h warning`,
+  };
 }
 
-function SkeletonOrderCard() {
+function OrderCard({ order, onClick, now }) {
+  const status = order.disputed ? 'disputed' : order.status;
+  const shortId = order.shortId || String(order.id || '').slice(0, 8).toUpperCase();
+  const countdown = deliveryCountdown(order, now);
+
   return (
-    <div className="p-4 rounded-xl animate-pulse" style={{ border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.03)' }}>
-      <div className="h-4 w-24 bg-white/10 rounded mb-2" />
-      <div className="h-4 w-60 bg-white/10 rounded" />
-      <div className="h-3 w-40 bg-white/10 rounded mt-1" />
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onClick(order)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onClick(order);
+        }
+      }}
+      className="w-full text-left transition-colors hover:brightness-110 cursor-pointer ma-fade"
+      style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 16 }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-xs truncate max-w-[150px]" style={{ color: T.secondary }}>
+            #{shortId}
+          </span>
+          <CopyButton value={shortId} label="Copy order ID" iconOnly />
+        </div>
+        <StatusBadge status={status} />
+      </div>
+
+      <div className="flex items-center gap-2 mt-3 text-sm min-w-0">
+        <span className="truncate font-semibold" style={{ color: '#8FB0FF' }}>
+          {order.buyerName || order.buyerUsername || 'Unknown buyer'}
+        </span>
+        <Icon name="arrowRight" size={14} className="shrink-0" style={{ color: T.muted }} />
+        <span className="truncate font-semibold" style={{ color: '#8FB0FF' }}>
+          {order.sellerName || order.sellerUsername || 'Unknown seller'}
+        </span>
+      </div>
+
+      <div className="flex items-end justify-between gap-3 mt-3">
+        <p className="font-bold text-white" style={{ fontSize: '1.1rem' }}>
+          {formatKES(order.amount || 0)}
+        </p>
+        <p className="text-[11px] shrink-0" style={{ color: T.muted }}>
+          {elapsedLabel(order.createdAt)}
+        </p>
+      </div>
+
+      {countdown && (
+        <div
+          className="inline-flex items-center gap-1.5 mt-3 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+          style={{
+            color: countdown.overdue || countdown.approaching ? '#FB923C' : 'rgba(255,255,255,0.55)',
+            background:
+              countdown.overdue || countdown.approaching
+                ? 'rgba(249,115,22,0.14)'
+                : 'rgba(255,255,255,0.06)',
+            border: `1px solid ${
+              countdown.overdue || countdown.approaching
+                ? 'rgba(249,115,22,0.34)'
+                : 'rgba(255,255,255,0.1)'
+            }`,
+          }}
+        >
+          <Icon name="clock" size={12} />
+          {countdown.text}
+        </div>
+      )}
     </div>
   );
 }
 
-const statusStyles = {
-  pending: 'bg-yellow-500/20 text-yellow-400',
-  paid: 'bg-blue-500/20 text-blue-400',
-  verifying: 'bg-purple-500/20 text-purple-400',
-  verified: 'bg-green-500/20 text-green-400',
-  delivering: 'bg-blue-500/20 text-blue-400',
-  disputed: 'bg-orange-500/20 text-orange-400',
-  awaiting_admin: 'bg-red-500/20 text-red-400',
-  completed: 'bg-gray-500/20 text-gray-400',
-  cancelled: 'bg-gray-500/20 text-gray-400',
-  expired: 'bg-red-500/20 text-red-400',
-};
+function OrderSkeleton() {
+  return (
+    <div style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 16 }}>
+      <div className="flex items-start justify-between">
+        <Skeleton style={{ width: 100, height: 10 }} />
+        <Skeleton style={{ width: 76, height: 20, borderRadius: 99 }} />
+      </div>
+      <Skeleton className="mt-4" style={{ width: '65%', height: 14 }} />
+      <div className="flex items-end justify-between mt-4">
+        <Skeleton style={{ width: 90, height: 18 }} />
+        <Skeleton style={{ width: 56, height: 9 }} />
+      </div>
+    </div>
+  );
+}
 
-const statusOptions = [
-  { value: 'all', label: 'All' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'verifying', label: 'Verifying' },
-  { value: 'verified', label: 'Verified' },
-  { value: 'delivering', label: 'Delivering' },
-  { value: 'disputed', label: 'Disputed' },
-  { value: 'awaiting_admin', label: 'Awaiting Admin' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'expired', label: 'Expired' },
-];
+export default function OrdersTab({ data, loading, error, onRefresh, currentStatus, setSelectedOrder }) {
+  // eslint-disable-next-line react-hooks/purity -- a clock snapshot is the initial value
+  const [now, setNow] = useState(Date.now());
 
-export default function OrdersTab({ 
-  data, 
-  loading, 
-  onRefresh, 
-  currentStatus, 
-  selectedOrder, 
-  setSelectedOrder, 
-  onRuleBuyer, 
-  onRuleSeller 
-}) {
-  const handleRefresh = (status) => onRefresh(status);
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   if (loading) {
     return (
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-1">
-          {statusOptions.slice(0, 5).map(opt => (
-            <div key={opt.value} className="h-10 px-3 bg-white/5 rounded-lg" />
+      <div className="space-y-4">
+        <div className="flex gap-2 overflow-hidden">
+          {STATUS_OPTIONS.slice(0, 5).map((option) => (
+            <Skeleton key={option.value} style={{ width: 104, height: 34, borderRadius: 99 }} />
           ))}
         </div>
         <div className="space-y-3">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <SkeletonOrderCard key={i} />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <OrderSkeleton key={i} />
           ))}
         </div>
       </div>
@@ -107,40 +159,51 @@ export default function OrdersTab({
 
   return (
     <div className="space-y-4">
-      {/* Status Filter Chips */}
-      <div className="flex flex-wrap gap-2">
-        {statusOptions.map((opt) => (
-          <button
-            key={opt.value}
-            onClick={() => handleRefresh(opt.value)}
-            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-              currentStatus === opt.value
-                ? 'bg-[#003BFF] text-white'
-                : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
-            }`} style={{ border: currentStatus === opt.value ? 'none' : '1px solid rgba(255,255,255,0.1)' }}
-          >
-            {opt.label}
-          </button>
-        ))}
+      <div className="-mx-4 px-4 overflow-x-auto scrollbar-hide md:mx-0 md:px-0">
+        <div className="flex gap-2 w-max md:w-auto md:flex-wrap">
+          {STATUS_OPTIONS.map((option) => {
+            const active = currentStatus === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => onRefresh(option.value)}
+                className="rounded-full px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap"
+                style={
+                  active
+                    ? { background: T.blue, color: '#FFFFFF', border: `1px solid ${T.blue}` }
+                    : {
+                        background: 'transparent',
+                        color: T.secondary,
+                        border: `1px solid ${T.border}`,
+                      }
+                }
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Order List */}
-      <div className="space-y-3 max-h-[700px] overflow-y-auto">
+      {error && <ErrorState message={error} onRetry={() => onRefresh(currentStatus)} />}
+
+      <div className="space-y-3">
         {data.length === 0 ? (
-          <div className="text-center py-12 text-white/40">
-            <p className="font-medium mb-1">No orders found</p>
-            <p className="text-sm">No {currentStatus !== 'all' ? currentStatus : ''} orders yet</p>
-          </div>
+          <EmptyState
+            icon="cart"
+            title="No orders found"
+            description={
+              currentStatus === 'all'
+                ? 'Orders will appear here as buyers start purchasing accounts.'
+                : 'There are no orders with this status right now.'
+            }
+            actionLabel="Refresh"
+            onAction={() => onRefresh(currentStatus)}
+          />
         ) : (
           data.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              onClick={setSelectedOrder}
-              onRuleBuyer={onRuleBuyer}
-              onRuleSeller={onRuleSeller}
-              statusStyles={statusStyles}
-            />
+            <OrderCard key={order.id} order={order} onClick={setSelectedOrder} now={now} />
           ))
         )}
       </div>

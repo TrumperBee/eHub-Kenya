@@ -1,166 +1,248 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
+import {
+  CopyButton,
+  Icon,
+  Modal,
+  StatusBadge,
+  T,
+  WhatsAppButton,
+  formatDateTime,
+} from '../../components/MAUI';
+
+function TimelineStep({ label, time, done, last }) {
+  return (
+    <div className="flex gap-3">
+      <div className="flex flex-col items-center shrink-0">
+        <div
+          className="flex items-center justify-center rounded-full"
+          style={{
+            width: 20,
+            height: 20,
+            background: done ? T.blue : 'transparent',
+            border: `2px solid ${done ? T.blue : 'rgba(255,255,255,0.28)'}`,
+            color: '#FFFFFF',
+          }}
+        >
+          {done && <Icon name="check" size={11} strokeWidth={3} />}
+        </div>
+        {!last && (
+          <div
+            style={{
+              width: 2,
+              flex: 1,
+              minHeight: 34,
+              background: done ? 'rgba(0,59,255,0.55)' : 'rgba(255,255,255,0.12)',
+            }}
+          />
+        )}
+      </div>
+      <div className="pb-5 min-w-0">
+        <p className="text-sm font-semibold" style={{ color: done ? '#FFFFFF' : 'rgba(255,255,255,0.45)' }}>
+          {label}
+        </p>
+        <p className="text-[11px] mt-0.5" style={{ color: done ? T.secondary : T.muted }}>
+          {time ? formatDateTime(time) : '—'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function PartyCard({ role, name, phone, email, message }) {
+  return (
+    <div className="rounded-xl p-4" style={{ background: 'rgba(255,255,255,0.04)', border: `1px solid ${T.border}` }}>
+      <p className="text-[10px] font-bold uppercase tracking-[0.14em] mb-2.5" style={{ color: T.muted }}>{role}</p>
+      <div className="flex items-center gap-3">
+        <div
+          className="rounded-full flex items-center justify-center font-bold shrink-0"
+          style={{ width: 36, height: 36, background: 'rgba(0,59,255,0.24)', color: '#B9CBFF' }}
+        >
+          {name?.[0]?.toUpperCase() || role[0]}
+        </div>
+        <div className="min-w-0">
+          <p className="font-semibold text-white truncate">{name || 'Unknown'}</p>
+          <p className="text-[11px] truncate" style={{ color: T.muted }}>{email || 'No email on file'}</p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 mt-3 flex-wrap">
+        <span className="font-mono text-sm text-white">{phone || 'No phone'}</span>
+        {phone && <CopyButton value={phone} label="Copy" />}
+      </div>
+
+      <div className="mt-2.5">
+        <WhatsAppButton phone={phone} message={message} label="WhatsApp" />
+      </div>
+    </div>
+  );
+}
 
 export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSeller }) {
-  const [disputeDetails, setDisputeDetails] = useState(null);
+  const [submitting, setSubmitting] = useState('');
 
-  useEffect(() => {
-    if (order.disputeDetails) {
-      setDisputeDetails(order.disputeDetails);
+  if (!order) return null;
+
+  const status = order.disputed ? 'disputed' : order.status;
+  const paidDone =
+    order.paymentStatus === 'paid' ||
+    ['awaiting_seller_delivery', 'credentials_submitted', 'disputed', 'completed', 'refunded'].includes(order.status);
+  const credentialsDone =
+    !!order.credentials?.email ||
+    ['credentials_submitted', 'disputed', 'completed', 'refunded'].includes(order.status);
+  const verificationDone = !!order.verificationStartedAt;
+  const completedDone = !!order.completedAt || order.status === 'completed';
+  const shortId = order.shortId || String(order.id || '').slice(0, 8).toUpperCase();
+  const fee = Number(order.platformFee ?? order.fee ?? 0);
+  const amount = Number(order.amount || 0);
+  const sellerReceives = Number(order.sellerAmount ?? amount - fee);
+
+  const credentialsText = order.credentials?.email
+    ? `Email: ${order.credentials.email}\nPassword: ${order.credentials.password || ''}`
+    : '';
+
+  const steps = [
+    { label: 'Order Created', time: order.createdAt, done: true },
+    { label: 'Payment Confirmed', time: order.paidAt || (paidDone ? order.updatedAt : null), done: paidDone },
+    {
+      label: 'Credentials Submitted',
+      time: order.credentialsSubmittedAt || (credentialsDone ? order.updatedAt : null),
+      done: credentialsDone,
+    },
+    { label: 'Verification Started', time: order.verificationStartedAt, done: verificationDone },
+    { label: 'Completed', time: order.completedAt, done: completedDone },
+  ];
+
+  const handleRule = async (kind) => {
+    setSubmitting(kind);
+    try {
+      if (kind === 'buyer') await onRuleBuyer(order.id);
+      else await onRuleSeller(order.id);
+    } finally {
+      setSubmitting('');
     }
-  }, [order]);
-
-  const statusColors = {
-    pending: 'text-yellow-400',
-    paid: 'text-blue-400',
-    verifying: 'text-purple-400',
-    verified: 'text-green-400',
-    delivering: 'text-blue-400',
-    disputed: 'text-orange-400',
-    awaiting_admin: 'text-red-400',
-    completed: 'text-gray-400',
-    cancelled: 'text-gray-400',
-    expired: 'text-red-400',
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lg:p-0 bg-black/80" onClick={onClose}>
-      <div className="bg-[#001E7A] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto" style={{ border: '1px solid rgba(255,255,255,0.1)' }} onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 lg:p-6 border-b flex items-center justify-between" style={{ borderColor: 'rgba(255,255,255,0.1)' }}>
-          <h2 className="font-heading text-xl font-bold">Order Details</h2>
-          <button onClick={onClose} className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+    <Modal
+      title="Order Details"
+      subtitle={`#${shortId}${order.listingTitle ? ` · ${order.listingTitle}` : ''}`}
+      onClose={onClose}
+      maxWidth="md:max-w-2xl"
+    >
+      <div className="space-y-5">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <StatusBadge status={status} />
+            <CopyButton value={shortId} label="Copy ID" />
+          </div>
+          <p className="text-[11px]" style={{ color: T.muted }}>
+            Created {formatDateTime(order.createdAt)}
+          </p>
         </div>
 
-        <div className="p-4 lg:p-6 space-y-6">
-          {/* Order Header */}
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <p className="font-heading text-lg font-bold">{order.listingTitle || 'Unknown Account'}</p>
-              <p className="text-white/50 text-sm">Order ID: {order.id}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className={`px-3 py-1 rounded-lg text-sm font-bold ${statusColors[order.status] || 'text-white/70'}`}>
-                {order.disputed ? 'Disputed' : order.status}
-              </span>
-            </div>
-          </div>
-
-          {/* Amount */}
-          <div className="bg-white/5 rounded-xl p-4" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-            <div className="grid grid-cols-3 gap-4 text-center">
-              <div>
-                <p className="text-white/50 text-sm">Total Amount</p>
-                <p className="font-heading text-2xl font-bold">{formatKES(order.amount || 0)}</p>
-              </div>
-              <div className="border-l" style={{ borderColor: 'rgba(255,255,255,0.1)' }}>
-                <p className="text-white/50 text-sm">Platform Fee</p>
-                <p className="font-heading text-2xl font-bold">{formatKES(order.platformFee || 0)}</p>
-              </div>
-              <div className="border-l" style={{ borderColor: 'rgba(255,255,255,0.1)' }}>
-                <p className="text-white/50 text-sm">Seller Receives</p>
-                <p className="font-heading text-2xl font-bold text-green-400">{formatKES((order.amount || 0) - (order.platformFee || 0))}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Buyer & Seller Info */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white/5 rounded-xl p-4" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-              <p className="text-white/50 text-sm mb-3">Buyer</p>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-heading font-bold" style={{ background: 'rgba(0,59,255,0.3)' }}>
-                  {order.buyerName?.[0] || 'B'}
-                </div>
-                <div>
-                  <p className="font-medium">{order.buyerName || 'Unknown'}</p>
-                  <p className="text-white/50 text-sm">{order.buyerEmail || ''}</p>
-                </div>
-              </div>
-            </div>
-            <div className="bg-white/5 rounded-xl p-4" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-              <p className="text-white/50 text-sm mb-3">Seller</p>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-heading font-bold" style={{ background: 'rgba(0,59,255,0.3)' }}>
-                  {order.sellerName?.[0] || 'S'}
-                </div>
-                <div>
-                  <p className="font-medium">{order.sellerName || 'Unknown'}</p>
-                  <p className="text-white/50 text-sm">{order.sellerEmail || ''}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Timeline */}
-          <div>
-            <h3 className="font-heading font-bold mb-3">Timeline</h3>
-            <div className="space-y-3">
-              {[
-                { label: 'Order Created', time: order.createdAt, icon: '📝', completed: true },
-                { label: 'Payment Received', time: order.paidAt, icon: '💰', completed: !!order.paidAt },
-                { label: 'Verification Started', time: order.verificationStartedAt, icon: '🔍', completed: !!order.verificationStartedAt },
-                { label: 'Credentials Verified', time: order.verifiedAt, icon: '✅', completed: !!order.verifiedAt },
-                { label: 'Delivery Started', time: order.deliveryStartedAt, icon: '📦', completed: !!order.deliveryStartedAt },
-                { label: 'Completed', time: order.completedAt, icon: '🎉', completed: !!order.completedAt },
-              ].map((event, i) => (
-                <div key={i} className="flex items-start gap-3">
-                  <div className="flex flex-col items-center">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm ${event.completed ? 'bg-green-500/30 text-green-400' : 'bg-white/10 text-white/40'}`}>
-                      {event.icon}
-                    </div>
-                    {i < 5 && <div className="w-0.5 h-16 mt-1" style={{ background: 'rgba(255,255,255,0.1)' }} />}
-                  </div>
-                  <div className="flex-1 pt-1">
-                    <p className={`font-medium ${event.completed ? 'text-white' : 'text-white/50'}`}>{event.label}</p>
-                    <p className="text-white/40 text-sm">{event.time ? new Date(event.time).toLocaleString() : '—'}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Dispute Details */}
-          {disputeDetails && (
-            <div className="bg-orange-500/10 rounded-xl p-4" style={{ border: '1px solid rgba(249,115,22,0.3)' }}>
-              <h3 className="font-heading font-bold text-orange-400 mb-3 flex items-center gap-2">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                Dispute Details
-              </h3>
-              <div className="space-y-2">
-                <div>
-                  <p className="text-white/50 text-sm">Opened by</p>
-                  <p className="font-medium">{disputeDetails.openedBy === 'buyer' ? 'Buyer' : 'Seller'}</p>
-                </div>
-                <div>
-                  <p className="text-white/50 text-sm">Reason</p>
-                  <p className="text-white">{disputeDetails.reason || 'No reason provided'}</p>
-                </div>
-                <div>
-                  <p className="text-white/50 text-sm">Opened</p>
-                  <p className="text-white">{new Date(disputeDetails.createdAt).toLocaleString()}</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Admin Actions */}
-          {(order.status === 'disputed' || order.status === 'awaiting_admin') && (
-            <div className="bg-white/5 rounded-xl p-4 pt-0" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-              <h3 className="font-heading font-bold mb-3 px-4">Admin Actions</h3>
-              <div className="grid grid-cols-2 gap-3 px-4 pb-4">
-                <button onClick={() => onRuleBuyer(order.id)} className="px-4 py-3 rounded-xl font-bold bg-green-500/20 text-green-400 hover:bg-green-500/30 transition-colors">
-                  Rule in Favor of Buyer
-                </button>
-                <button onClick={() => onRuleSeller(order.id)} className="px-4 py-3 rounded-xl font-bold bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors">
-                  Rule in Favor of Seller
-                </button>
-              </div>
-            </div>
-          )}
+        <div
+          className="rounded-xl px-4 py-3 text-center"
+          style={{ background: 'rgba(0,59,255,0.12)', border: '1px solid rgba(0,59,255,0.28)' }}
+        >
+          <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.78)' }}>
+            Buyer paid <span className="font-bold text-white">{formatKES(amount)}</span>
+            <span style={{ color: T.muted }}> · </span>
+            Platform fee <span className="font-bold text-white">{formatKES(fee)}</span>
+            <span style={{ color: T.muted }}> · </span>
+            Seller receives <span className="font-bold" style={{ color: '#4ADE80' }}>{formatKES(sellerReceives)}</span>
+          </p>
         </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <PartyCard
+            role="Buyer"
+            name={order.buyerName || order.buyerUsername}
+            phone={order.buyerPhone}
+            email={order.buyerEmail}
+            message={`Hello, this is eHub Market support regarding order #${shortId}.`}
+          />
+          <PartyCard
+            role="Seller"
+            name={order.sellerName || order.sellerUsername}
+            phone={order.sellerPhone}
+            email={order.sellerEmail}
+            message={`Hello, this is eHub Market support regarding order #${shortId}.`}
+          />
+        </div>
+
+        <section>
+          <h3 className="text-sm font-bold mb-3">Timeline</h3>
+          <div className="pl-0.5">
+            {steps.map((step, index) => (
+              <TimelineStep
+                key={step.label}
+                label={step.label}
+                time={step.time}
+                done={step.done}
+                last={index === steps.length - 1}
+              />
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-bold">Credentials submitted</h3>
+            {credentialsText && <CopyButton value={credentialsText} label="Copy all" />}
+          </div>
+          <div
+            className="rounded-lg p-3 font-mono text-xs whitespace-pre-wrap break-all"
+            style={{
+              background: 'rgba(0,8,35,0.55)',
+              border: `1px solid ${T.border}`,
+              color: credentialsText ? 'rgba(255,255,255,0.88)' : T.muted,
+              lineHeight: 1.6,
+            }}
+          >
+            {credentialsText || 'No credentials submitted yet.'}
+          </div>
+        </section>
+
+        {(status === 'disputed' || status === 'awaiting_admin') && (
+          <section
+            className="rounded-xl p-4"
+            style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)' }}
+          >
+            <div className="flex items-center gap-2 mb-2">
+              <Icon name="alert" size={16} style={{ color: T.orange }} />
+              <h3 className="text-sm font-bold" style={{ color: '#FDBA74' }}>Dispute details</h3>
+            </div>
+            <p className="text-sm" style={{ color: 'rgba(255,255,255,0.8)' }}>
+              {order.disputeReason || order.disputeDetails || 'No reason provided.'}
+            </p>
+            {order.disputeDetails && order.disputeReason && order.disputeDetails !== order.disputeReason && (
+              <p className="text-xs mt-1" style={{ color: T.secondary }}>{order.disputeDetails}</p>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
+              <button
+                type="button"
+                onClick={() => handleRule('buyer')}
+                disabled={!!submitting}
+                className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ background: 'transparent', border: '1.5px solid #F87171', color: '#F87171' }}
+              >
+                {submitting === 'buyer' ? 'Ruling…' : 'Rule for Buyer'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRule('seller')}
+                disabled={!!submitting}
+                className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ background: 'transparent', border: '1.5px solid #4ADE80', color: '#4ADE80' }}
+              >
+                {submitting === 'seller' ? 'Ruling…' : 'Rule for Seller'}
+              </button>
+            </div>
+          </section>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

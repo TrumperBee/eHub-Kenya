@@ -242,3 +242,64 @@
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Marketplace Admin dashboard polish */
+@keyframes maShimmer {
+  0% { background-position: -420px 0; }
+  100% { background-position: 420px 0; }
+}
+
+.ma-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.11) 37%,
+    rgba(255, 255, 255, 0.05) 63%
+  );
+  background-size: 840px 100%;
+  animation: maShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes maFadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ma-fade { animation: maFadeIn 150ms ease-out both; }
+
+@keyframes maSheetIn {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ma-sheet { animation: maSheetIn 180ms ease-out both; }
+
+.ma-spin { animation: maSpin 0.9s linear infinite; }
+
+@keyframes maSpin {
+  to { transform: rotate(360deg); }
+}
+
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+
+.ma-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+.ma-scroll::-webkit-scrollbar { width: 6px; }
+.ma-scroll::-webkit-scrollbar-track { background: transparent; }
+.ma-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
+
+.ma-line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ma-skeleton,
+  .ma-fade,
+  .ma-sheet,
+  .ma-spin {
+    animation: none;
+  }
+}

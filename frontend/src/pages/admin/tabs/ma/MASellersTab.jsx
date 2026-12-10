@@ -1,131 +1,250 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { formatKES } from '../../../../utils/formatters';
+import { getTierFromSalesCount } from '../../../../utils/sellerTier';
+import {
+  CopyButton,
+  EmptyState,
+  ErrorState,
+  Icon,
+  Skeleton,
+  StatusBadge,
+  T,
+  TierBadge,
+  WhatsAppButton,
+  formatDate,
+} from '../../components/MAUI';
 
-function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onView, tierStyles, statusStyles }) {
+const SUB_TABS = [
+  { id: 'pending', label: 'Pending' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'suspended', label: 'Suspended' },
+];
+
+function ActionButton({ children, variant = 'outline', color, onClick }) {
+  const styles = {
+    solid: { background: T.blue, color: '#FFFFFF', border: `1px solid ${T.blue}` },
+    outline: {
+      background: 'transparent',
+      color: color || 'rgba(255,255,255,0.8)',
+      border: `1px solid ${color || 'rgba(255,255,255,0.25)'}`,
+    },
+  };
   return (
-    <div className="bg-white/5 rounded-xl p-4" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-      <div className="flex items-start gap-4">
-        <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 text-white font-heading font-bold text-lg" style={{ background: 'rgba(0,59,255,0.3)' }}>
-          {seller.displayName?.[0] || 'S'}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="font-semibold truncate">{seller.displayName || 'Unknown'}</p>
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${tierStyles[seller.tier] || tierStyles.standard}`}>
-              {seller.tier || 'Standard'}
-            </span>
-            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${statusStyles[seller.status] || statusStyles.pending}`}>
-              {seller.status || 'Pending'}
-            </span>
-            {seller.verified && <span className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-400">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="#D4AF37"><path d="M12 2L2 7l10 5 10-5-10-5z"/></svg>
-              Verified
-            </span>}
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full rounded-lg px-3 py-2.5 text-xs font-bold transition-opacity hover:opacity-90"
+      style={styles[variant]}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onView }) {
+  const [showReason, setShowReason] = useState(false);
+  const status = seller.sellerStatus || seller.status || 'pending';
+  const name = seller.displayName || seller.username || 'Unknown seller';
+  const handle = seller.username ? `@${seller.username}` : '';
+  const phone = seller.phoneNumber || seller.phone || '';
+  const sales = Number(seller.completedSalesCount || 0);
+  const tier = seller.tier || seller.sellerTier || getTierFromSalesCount(sales).label;
+  const reason = seller.applicationReason || seller.applicationNote || '';
+  const joined = seller.createdAt;
+
+  return (
+    <article
+      className="ma-fade"
+      style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 16 }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="rounded-full flex items-center justify-center font-bold shrink-0"
+            style={{ width: 40, height: 40, background: 'rgba(0,59,255,0.24)', color: '#B9CBFF', fontSize: 16 }}
+          >
+            {(seller.displayName || name)[0]?.toUpperCase() || 'S'}
           </div>
-          <p className="text-white/50 text-sm mt-1 truncate">{seller.email}</p>
-          <p className="text-white/40 text-[11px] mt-0.5">Applied {seller.createdAt ? new Date(seller.createdAt).toLocaleDateString() : 'N/A'}</p>
+          <div className="min-w-0">
+            <p className="font-bold text-white truncate" style={{ fontSize: '1rem' }}>{name}</p>
+            <p className="text-xs truncate mt-0.5" style={{ color: T.muted }}>
+              {handle || seller.email || 'No email on file'}
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {seller.status === 'pending' && (
-            <>
-              <button onClick={() => onApprove(seller.uid)} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-green-500/20 text-green-400 hover:bg-green-500/30 transition-colors">Approve</button>
-              <button onClick={() => onDecline(seller)} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors">Decline</button>
-            </>
-          )}
-          {seller.status === 'approved' && (
-            <>
-              <button onClick={() => onSuspend(seller.uid)} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-orange-500/20 text-orange-400 hover:bg-orange-500/30 transition-colors">Suspend</button>
-              <button onClick={() => onView(seller)} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-white/10 text-white hover:bg-white/20 transition-colors">View</button>
-            </>
-          )}
-          {seller.status === 'suspended' && (
-            <button onClick={() => onReinstate(seller.uid)} className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-green-500/20 text-green-400 hover:bg-green-500/30 transition-colors">Reinstate</button>
-          )}
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <TierBadge tier={tier} />
+          <StatusBadge status={status} />
         </div>
       </div>
-    </div>
+
+      <div className="mt-4">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: T.muted }}>Phone</p>
+        <div className="flex items-center gap-2 mt-1">
+          <p className="font-bold font-mono truncate" style={{ fontSize: '1.15rem', color: phone ? '#FFFFFF' : T.muted }}>
+            {phone || 'Not provided'}
+          </p>
+          {phone && <CopyButton value={phone} label="Copy phone" iconOnly />}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap mt-3 text-xs" style={{ color: T.secondary }}>
+        <span className="inline-flex items-center gap-1.5">
+          <Icon name="clock" size={13} />
+          Joined {formatDate(joined)}
+        </span>
+        <span style={{ color: 'rgba(255,255,255,0.2)' }}>•</span>
+        <span className="inline-flex items-center gap-1.5">
+          <Icon name="cart" size={13} />
+          {sales} {sales === 1 ? 'sale' : 'sales'}
+        </span>
+        {status === 'approved' && (
+          <>
+            <span style={{ color: 'rgba(255,255,255,0.2)' }}>•</span>
+            <span>{formatKES(seller.totalRevenue || 0)} volume</span>
+          </>
+        )}
+      </div>
+
+      {status === 'pending' && reason && (
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() => setShowReason((open) => !open)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold"
+            style={{ color: '#8FB0FF' }}
+          >
+            <Icon name={showReason ? 'chevronDown' : 'chevronRight'} size={13} />
+            {showReason ? 'Hide application note' : 'View application note'}
+          </button>
+          {showReason && (
+            <p
+              className="mt-2 text-sm italic rounded-lg px-3 py-2.5"
+              style={{
+                background: 'rgba(255,255,255,0.04)',
+                borderLeft: `3px solid rgba(255,255,255,0.18)`,
+                color: T.secondary,
+              }}
+            >
+              “{reason}”
+            </p>
+          )}
+        </div>
+      )}
+
+      {status === 'suspended' && seller.suspensionReason && (
+        <p className="mt-3 text-xs" style={{ color: 'rgba(248,113,113,0.85)' }}>
+          Suspended: {seller.suspensionReason}
+        </p>
+      )}
+
+      <div className="mt-4 space-y-2">
+        {status === 'pending' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <ActionButton variant="solid" onClick={() => onApprove(seller.uid)}>Approve</ActionButton>
+            <ActionButton variant="outline" color="#F87171" onClick={() => onDecline(seller)}>Decline</ActionButton>
+          </div>
+        )}
+
+        {status === 'approved' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <ActionButton variant="outline" color="#FB923C" onClick={() => onSuspend(seller.uid)}>Suspend</ActionButton>
+            <ActionButton variant="outline" onClick={() => onView(seller)}>View details</ActionButton>
+          </div>
+        )}
+
+        {status === 'suspended' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <ActionButton variant="outline" color="#4ADE80" onClick={() => onReinstate(seller.uid)}>Reinstate</ActionButton>
+            <ActionButton variant="outline" onClick={() => onView(seller)}>View details</ActionButton>
+          </div>
+        )}
+
+        <WhatsAppButton
+          phone={phone}
+          message={`Hello ${seller.displayName || name}, this is eHub Market support regarding your seller account.`}
+        />
+      </div>
+    </article>
   );
 }
 
-function SkeletonSellerCard() {
+function SellerSkeleton() {
   return (
-    <div className="bg-white/5 rounded-xl p-4 animate-pulse" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-      <div className="flex items-start gap-4">
-        <div className="w-12 h-12 rounded-xl bg-white/10 shrink-0" />
-        <div className="flex-1 space-y-2">
-          <div className="h-4 w-40 bg-white/10 rounded" />
-          <div className="h-3 w-48 bg-white/10 rounded" />
-          <div className="h-3 w-32 bg-white/10 rounded" />
+    <div style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 16 }}>
+      <div className="flex items-start justify-between">
+        <div className="flex items-center gap-3">
+          <Skeleton style={{ width: 40, height: 40, borderRadius: '50%' }} />
+          <div className="space-y-2">
+            <Skeleton style={{ width: 140, height: 12 }} />
+            <Skeleton style={{ width: 180, height: 9 }} />
+          </div>
         </div>
-        <div className="flex gap-2">
-          <div className="h-8 w-20 bg-white/10 rounded-lg" />
-          <div className="h-8 w-20 bg-white/10 rounded-lg" />
-        </div>
+        <Skeleton style={{ width: 58, height: 16, borderRadius: 99 }} />
       </div>
+      <Skeleton className="mt-4" style={{ width: 120, height: 8 }} />
+      <Skeleton className="mt-2" style={{ width: 170, height: 20 }} />
+      <Skeleton className="mt-3" style={{ width: 220, height: 9 }} />
+      <div className="grid grid-cols-2 gap-2 mt-4">
+        <Skeleton style={{ height: 38, borderRadius: 8 }} />
+        <Skeleton style={{ height: 38, borderRadius: 8 }} />
+      </div>
+      <Skeleton className="mt-2" style={{ height: 38, borderRadius: 8 }} />
     </div>
   );
 }
 
-const tierStyles = {
-  standard: 'bg-gray-500/20 text-gray-400',
-  silver: 'bg-gray-300/20 text-gray-300',
-  gold: 'bg-amber-500/20 text-amber-400',
-  platinum: 'bg-purple-500/20 text-purple-400',
-  diamond: 'bg-cyan-500/20 text-cyan-400',
-};
-
-const statusStyles = {
-  pending: 'bg-yellow-500/20 text-yellow-400',
-  approved: 'bg-green-500/20 text-green-400',
-  suspended: 'bg-red-500/20 text-red-400',
-};
-
-export default function SellersTab({ 
-  data, 
-  loading, 
-  onRefresh, 
-  onApprove, 
-  onDecline, 
-  onSuspend, 
+export default function SellersTab({
+  data,
+  loading,
+  error,
+  onRefresh,
+  onApprove,
   onReinstate,
   setDeclineSeller,
   setSuspendSellerId,
-  declineSeller,
-  suspendSellerId,
-  selectedSeller,
   setSelectedSeller,
 }) {
-  const [activeSubTab, setActiveSubTab] = useState('pending');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryTab = searchParams.get('tab');
+  const activeSubTab = SUB_TABS.some((tab) => tab.id === queryTab) ? queryTab : 'pending';
   const [searchQuery, setSearchQuery] = useState('');
 
-  const handleRefresh = () => onRefresh(searchQuery);
-
-  const subTabs = [
-    { id: 'pending', label: 'Pending', count: data?.pending?.length || 0 },
-    { id: 'approved', label: 'Approved', count: data?.approved?.length || 0 },
-    { id: 'suspended', label: 'Suspended', count: data?.suspended?.length || 0 },
-  ];
+  const counts = {
+    pending: data?.pending?.length || 0,
+    approved: data?.approved?.length || 0,
+    suspended: data?.suspended?.length || 0,
+  };
 
   const currentSellers = data?.[activeSubTab] || [];
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredSellers = normalizedQuery
+    ? currentSellers.filter((seller) =>
+        [seller.displayName, seller.username, seller.email, seller.phoneNumber]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(normalizedQuery))
+      )
+    : currentSellers;
 
-  const filteredSellers = currentSellers.filter(s => 
-    (s.displayName?.toLowerCase().includes(searchQuery.toLowerCase()) || 
-     s.email?.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const changeSubTab = (tabId) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tabId);
+    setSearchParams(next, { replace: true });
+  };
 
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex gap-1">
-            {subTabs.map(t => (
-              <div key={t.id} className="h-10 w-24 bg-white/5 rounded-lg" />
-            ))}
-          </div>
+        <div className="flex gap-2">
+          {SUB_TABS.map((tab) => (
+            <Skeleton key={tab.id} style={{ width: 100, height: 36, borderRadius: 99 }} />
+          ))}
         </div>
+        <Skeleton style={{ height: 44, borderRadius: 10 }} />
         <div className="space-y-3">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <SkeletonSellerCard key={i} />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <SellerSkeleton key={i} />
           ))}
         </div>
       </div>
@@ -134,45 +253,82 @@ export default function SellersTab({
 
   return (
     <div className="space-y-4">
-      {/* Sub-tabs */}
-      <div className="flex gap-1 bg-white/5 rounded-lg p-1" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-        {subTabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveSubTab(tab.id)}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-              activeSubTab === tab.id
-                ? 'bg-[#003BFF] text-white'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            {tab.label}
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: activeSubTab === tab.id ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)' }}>
-              {tab.count}
-            </span>
-          </button>
-        ))}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-0.5">
+          {SUB_TABS.map((tab) => {
+            const active = activeSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => changeSubTab(tab.id)}
+                className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap"
+                style={
+                  active
+                    ? { background: T.blue, color: '#FFFFFF', border: `1px solid ${T.blue}` }
+                    : {
+                        background: 'transparent',
+                        color: T.secondary,
+                        border: `1px solid ${T.border}`,
+                      }
+                }
+              >
+                {tab.label}
+                <span
+                  className="rounded-full px-1.5 py-0.5 text-[10px]"
+                  style={{ background: active ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.08)' }}
+                >
+                  {counts[tab.id]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={() => onRefresh(searchQuery)}
+          className="p-2.5 rounded-lg shrink-0"
+          style={{ background: 'rgba(255,255,255,0.06)', border: `1px solid ${T.border}`, color: T.secondary }}
+          aria-label="Refresh sellers"
+        >
+          <Icon name="refresh" size={15} />
+        </button>
       </div>
 
-      {/* Search */}
+      {error && <ErrorState message={error} onRetry={() => onRefresh(searchQuery)} />}
+
       <div className="relative">
+        <Icon
+          name="search"
+          size={16}
+          className="absolute left-3 top-1/2 -translate-y-1/2"
+          style={{ color: T.muted }}
+        />
         <input
           type="text"
-          placeholder="Search sellers by name or email..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full px-4 py-3 pl-10 rounded-xl text-white placeholder-white/40 bg-white/5" style={{ border: '1px solid rgba(255,255,255,0.1)' }}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search by name, email or phone"
+          className="w-full rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-white/30 outline-none focus:ring-1"
+          style={{ background: T.card, border: `1px solid ${T.border}`, '--tw-ring-color': T.blue }}
         />
-        <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-white/40" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
       </div>
 
-      {/* Seller List */}
-      <div className="space-y-3 max-h-[600px] overflow-y-auto">
+      <div className="space-y-3">
         {filteredSellers.length === 0 ? (
-          <div className="text-center py-12 text-white/40">
-            <p className="font-medium mb-1">No {activeSubTab} sellers found</p>
-            <p className="text-sm">{searchQuery ? 'Try adjusting your search' : 'No applications yet'}</p>
-          </div>
+          <EmptyState
+            icon={activeSubTab === 'pending' ? 'userPlus' : 'users'}
+            title={`No ${activeSubTab} sellers`}
+            description={
+              normalizedQuery
+                ? 'No seller matches your search. Try a different name, email or phone number.'
+                : activeSubTab === 'pending'
+                  ? 'New seller applications will appear here for review.'
+                  : `There are no ${activeSubTab} sellers right now.`
+            }
+            actionLabel="Refresh"
+            onAction={() => onRefresh(searchQuery)}
+          />
         ) : (
           filteredSellers.map((seller) => (
             <SellerCard
@@ -183,8 +339,6 @@ export default function SellersTab({
               onSuspend={setSuspendSellerId}
               onReinstate={onReinstate}
               onView={setSelectedSeller}
-              tierStyles={tierStyles}
-              statusStyles={statusStyles}
             />
           ))
         )}

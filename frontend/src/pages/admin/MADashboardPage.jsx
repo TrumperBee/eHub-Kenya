@@ -1,5 +1,21 @@
 import { useState, useEffect } from 'react';
-import { getDashboardOverview, getDashboardSellers, getDashboardOrders, getDashboardPayouts, getDashboardListings, approveSeller, declineSeller as declineSellerRequest, suspendSeller, reinstateSeller, ruleInFavourOfBuyer, ruleInFavourOfSeller, markPayoutPaid, removeListing, flagListing } from '../../services/marketplaceAdminService';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  getDashboardOverview,
+  getDashboardSellers,
+  getDashboardOrders,
+  getDashboardPayouts,
+  getDashboardListings,
+  approveSeller,
+  declineSeller as declineSellerRequest,
+  suspendSeller,
+  reinstateSeller,
+  ruleInFavourOfBuyer,
+  ruleInFavourOfSeller,
+  markPayoutPaid,
+  removeListing,
+  flagListing,
+} from '../../services/marketplaceAdminService';
 import OverviewTab from './tabs/ma/MAOverviewTab';
 import SellersTab from './tabs/ma/MASellersTab';
 import OrdersTab from './tabs/ma/MAOrdersTab';
@@ -12,111 +28,159 @@ import SuspendSellerModal from './modals/ma/MASuspendSellerModal';
 import MarkPaidModal from './modals/ma/MAMarkPaidModal';
 import toast from 'react-hot-toast';
 
-const MA_TABS = [
-  { id: 'overview', label: 'Overview', icon: 'Home' },
-  { id: 'sellers', label: 'Sellers', icon: 'Users' },
-  { id: 'orders', label: 'Orders', icon: 'ShoppingCart' },
-  { id: 'payouts', label: 'Payouts', icon: 'Wallet' },
-  { id: 'listings', label: 'Listings', icon: 'Package' },
-];
+const DASHBOARD_ROOT = '/marketplace-admin/dashboard';
+const TAB_IDS = ['overview', 'sellers', 'orders', 'payouts', 'listings'];
+
+const EMPTY_PAYOUTS = { payouts: [], totalPending: 0, totalFees: 0, count: 0 };
+
+function tabFromPath(pathname) {
+  const segment = pathname.replace(DASHBOARD_ROOT, '').replace(/^\/+/, '').split('/')[0];
+  return TAB_IDS.includes(segment) ? segment : 'overview';
+}
+
+function errorMessage(err, fallback) {
+  return err?.response?.data?.message || err?.response?.data?.error || err?.message || fallback;
+}
 
 export default function MADashboardPage() {
-  const [searchParams, setSearchParams] = useState(new URLSearchParams());
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [overviewData, setOverviewData] = useState(null);
   const [sellersData, setSellersData] = useState({ pending: [], approved: [], suspended: [] });
   const [ordersData, setOrdersData] = useState([]);
-  const [payoutsData, setPayoutsData] = useState({ payouts: [], totalPending: 0, totalFees: 0, count: 0 });
+  const [payoutsData, setPayoutsData] = useState(EMPTY_PAYOUTS);
   const [listingsData, setListingsData] = useState([]);
+
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [sellersLoading, setSellersLoading] = useState(true);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [payoutsLoading, setPayoutsLoading] = useState(true);
   const [listingsLoading, setListingsLoading] = useState(true);
+
+  const [overviewError, setOverviewError] = useState('');
+  const [sellersError, setSellersError] = useState('');
+  const [ordersError, setOrdersError] = useState('');
+  const [payoutsError, setPayoutsError] = useState('');
+  const [listingsError, setListingsError] = useState('');
+
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [selectedSeller, setSelectedSeller] = useState(null);
   const [declineSeller, setDeclineSeller] = useState(null);
   const [suspendSellerId, setSuspendSellerId] = useState(null);
   const [markPaidOrder, setMarkPaidOrder] = useState(null);
 
-  const activeTab = searchParams.get('tab') || 'overview';
+  const activeTab = tabFromPath(location.pathname);
+  const orderStatus = searchParams.get('status') || 'all';
+  const listingStatus = searchParams.get('status') || 'active';
+  const listingSearch = searchParams.get('q') || '';
+
+  const setTab = (tabId) => {
+    navigate(tabId === 'overview' ? DASHBOARD_ROOT : `${DASHBOARD_ROOT}/${tabId}`);
+  };
+
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  };
 
   const refreshOverview = async () => {
+    setOverviewLoading(true);
+    setOverviewError('');
     try {
       const payload = await getDashboardOverview();
       if (payload.success) setOverviewData(payload);
+      else setOverviewError(payload.message || 'Unexpected response from the server.');
     } catch (err) {
-      toast.error('Failed to load overview');
+      setOverviewError(errorMessage(err, 'Failed to load overview.'));
     } finally {
       setOverviewLoading(false);
     }
   };
 
   const refreshSellers = async (search) => {
+    setSellersLoading(true);
+    setSellersError('');
     try {
       const payload = await getDashboardSellers(search);
       if (payload.success) setSellersData(payload);
+      else setSellersError(payload.message || 'Unexpected response from the server.');
     } catch (err) {
-      toast.error('Failed to load sellers');
+      setSellersError(errorMessage(err, 'Failed to load sellers.'));
     } finally {
       setSellersLoading(false);
     }
   };
 
   const refreshOrders = async (status) => {
+    setOrdersLoading(true);
+    setOrdersError('');
     try {
       const payload = await getDashboardOrders(status);
       if (payload.success) setOrdersData(payload.orders || []);
+      else setOrdersError(payload.message || 'Unexpected response from the server.');
     } catch (err) {
-      toast.error('Failed to load orders');
+      setOrdersError(errorMessage(err, 'Failed to load orders.'));
     } finally {
       setOrdersLoading(false);
     }
   };
 
   const refreshPayouts = async () => {
+    setPayoutsLoading(true);
+    setPayoutsError('');
     try {
       const payload = await getDashboardPayouts();
       if (payload.success) setPayoutsData(payload);
+      else setPayoutsError(payload.message || 'Unexpected response from the server.');
     } catch (err) {
-      toast.error('Failed to load payouts');
+      setPayoutsError(errorMessage(err, 'Failed to load payouts.'));
     } finally {
       setPayoutsLoading(false);
     }
   };
 
   const refreshListings = async (status, search) => {
+    setListingsLoading(true);
+    setListingsError('');
     try {
       const payload = await getDashboardListings(status, search);
       if (payload.success) setListingsData(payload.listings || []);
+      else setListingsError(payload.message || 'Unexpected response from the server.');
     } catch (err) {
-      toast.error('Failed to load listings');
+      setListingsError(errorMessage(err, 'Failed to load listings.'));
     } finally {
       setListingsLoading(false);
     }
   };
 
   useEffect(() => {
-    refreshOverview();
-  }, []);
-
-  useEffect(() => {
-    refreshSellers();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data fetch
+    if (activeTab === 'overview') refreshOverview();
   }, [activeTab]);
 
   useEffect(() => {
-    const status = searchParams.get('orderStatus') || 'all';
-    refreshOrders(status);
-  }, [activeTab, searchParams.get('orderStatus')]);
-
-  useEffect(() => {
-    refreshPayouts();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data fetch
+    if (activeTab === 'sellers') refreshSellers();
   }, [activeTab]);
 
   useEffect(() => {
-    const status = searchParams.get('listingStatus') || 'active';
-    const search = searchParams.get('listingSearch') || '';
-    refreshListings(status, search);
-  }, [activeTab, searchParams.get('listingStatus'), searchParams.get('listingSearch')]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data fetch
+    if (activeTab === 'orders') refreshOrders(orderStatus);
+  }, [activeTab, orderStatus]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data fetch
+    if (activeTab === 'payouts') refreshPayouts();
+  }, [activeTab]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- tab data fetch
+    if (activeTab === 'listings') refreshListings(listingStatus, listingSearch);
+  }, [activeTab, listingStatus, listingSearch]);
 
   const handleApproveSeller = async (uid) => {
     try {
@@ -126,7 +190,7 @@ export default function MADashboardPage() {
         refreshSellers();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to approve seller');
+      toast.error(errorMessage(err, 'Failed to approve seller'));
     }
   };
 
@@ -139,7 +203,7 @@ export default function MADashboardPage() {
         refreshSellers();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to decline seller');
+      toast.error(errorMessage(err, 'Failed to decline seller'));
     }
   };
 
@@ -149,10 +213,11 @@ export default function MADashboardPage() {
       if (payload.success) {
         toast.success('Seller suspended');
         setSuspendSellerId(null);
+        setSelectedSeller(null);
         refreshSellers();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to suspend seller');
+      toast.error(errorMessage(err, 'Failed to suspend seller'));
     }
   };
 
@@ -161,10 +226,11 @@ export default function MADashboardPage() {
       const payload = await reinstateSeller(uid);
       if (payload.success) {
         toast.success('Seller reinstated');
+        setSelectedSeller(null);
         refreshSellers();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to reinstate seller');
+      toast.error(errorMessage(err, 'Failed to reinstate seller'));
     }
   };
 
@@ -174,11 +240,11 @@ export default function MADashboardPage() {
       if (payload.success) {
         toast.success('Ruled in favor of buyer');
         setSelectedOrder(null);
-        refreshOrders(searchParams.get('orderStatus') || 'all');
+        refreshOrders(orderStatus);
         refreshPayouts();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to rule');
+      toast.error(errorMessage(err, 'Failed to rule on dispute'));
     }
   };
 
@@ -188,11 +254,11 @@ export default function MADashboardPage() {
       if (payload.success) {
         toast.success('Ruled in favor of seller');
         setSelectedOrder(null);
-        refreshOrders(searchParams.get('orderStatus') || 'all');
+        refreshOrders(orderStatus);
         refreshPayouts();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to rule');
+      toast.error(errorMessage(err, 'Failed to rule on dispute'));
     }
   };
 
@@ -205,7 +271,7 @@ export default function MADashboardPage() {
         refreshPayouts();
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to mark paid');
+      toast.error(errorMessage(err, 'Failed to mark payout as paid'));
     }
   };
 
@@ -214,10 +280,10 @@ export default function MADashboardPage() {
       const payload = await removeListing(listingId);
       if (payload.success) {
         toast.success('Listing removed');
-        refreshListings(searchParams.get('listingStatus') || 'active', searchParams.get('listingSearch') || '');
+        refreshListings(listingStatus, listingSearch);
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to remove listing');
+      toast.error(errorMessage(err, 'Failed to remove listing'));
     }
   };
 
@@ -226,57 +292,22 @@ export default function MADashboardPage() {
       const payload = await flagListing(listingId);
       if (payload.success) {
         toast.success('Listing flagged');
-        refreshListings(searchParams.get('listingStatus') || 'active', searchParams.get('listingSearch') || '');
+        refreshListings(listingStatus, listingSearch);
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Failed to flag listing');
+      toast.error(errorMessage(err, 'Failed to flag listing'));
     }
   };
 
-  const setTab = (tabId) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('tab', tabId);
-    next.delete('orderStatus');
-    next.delete('listingStatus');
-    next.delete('listingSearch');
-    setSearchParams(next);
-  };
-
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="font-heading text-xl lg:text-2xl font-bold">Marketplace Admin</h1>
-          <p className="text-white/50 text-sm mt-1">Manage sellers, orders, payouts, and listings</p>
-        </div>
-      </div>
-
-      <div className="bg-white/5 rounded-xl p-2 mb-6 overflow-x-auto" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-        <nav className="flex items-center gap-1 min-w-max" aria-label="Dashboard sections">
-          {MA_TABS.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#003BFF] text-white'
-                    : 'text-white/60 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
+    <div key={activeTab} className="ma-fade">
       {activeTab === 'overview' && (
         <OverviewTab
           data={overviewData}
           loading={overviewLoading}
+          error={overviewError}
           onRefresh={refreshOverview}
+          onNavigate={setTab}
         />
       )}
 
@@ -284,16 +315,12 @@ export default function MADashboardPage() {
         <SellersTab
           data={sellersData}
           loading={sellersLoading}
+          error={sellersError}
           onRefresh={refreshSellers}
           onApprove={handleApproveSeller}
-          onDecline={handleDeclineSeller}
-          onSuspend={handleSuspendSeller}
           onReinstate={handleReinstateSeller}
           setDeclineSeller={setDeclineSeller}
           setSuspendSellerId={setSuspendSellerId}
-          declineSeller={declineSeller}
-          suspendSellerId={suspendSellerId}
-          selectedSeller={selectedSeller}
           setSelectedSeller={setSelectedSeller}
         />
       )}
@@ -302,16 +329,10 @@ export default function MADashboardPage() {
         <OrdersTab
           data={ordersData}
           loading={ordersLoading}
-          onRefresh={(status) => {
-            const next = new URLSearchParams(searchParams);
-            next.set('orderStatus', status || 'all');
-            setSearchParams(next);
-          }}
-          currentStatus={searchParams.get('orderStatus') || 'all'}
-          selectedOrder={selectedOrder}
+          error={ordersError}
+          onRefresh={(status) => setFilter('status', status === 'all' ? '' : status)}
+          currentStatus={orderStatus}
           setSelectedOrder={setSelectedOrder}
-          onRuleBuyer={handleRuleBuyer}
-          onRuleSeller={handleRuleSeller}
         />
       )}
 
@@ -319,10 +340,9 @@ export default function MADashboardPage() {
         <PayoutsTab
           data={payoutsData}
           loading={payoutsLoading}
+          error={payoutsError}
           onRefresh={refreshPayouts}
-          markPaidOrder={markPaidOrder}
           setMarkPaidOrder={setMarkPaidOrder}
-          onMarkPaid={handleMarkPaid}
         />
       )}
 
@@ -330,16 +350,15 @@ export default function MADashboardPage() {
         <ListingsTab
           data={listingsData}
           loading={listingsLoading}
+          error={listingsError}
           onRefresh={(status, search) => {
-            const next = new URLSearchParams(searchParams);
-            if (status) next.set('listingStatus', status);
-            else next.delete('listingStatus');
-            if (search) next.set('listingSearch', search);
-            else next.delete('listingSearch');
-            setSearchParams(next);
+            const next = new URLSearchParams();
+            if (status && status !== 'all') next.set('status', status);
+            if (search) next.set('q', search);
+            setSearchParams(next, { replace: true });
           }}
-          currentStatus={searchParams.get('listingStatus') || 'active'}
-          currentSearch={searchParams.get('listingSearch') || ''}
+          currentStatus={listingStatus}
+          currentSearch={listingSearch}
           onRemove={handleRemoveListing}
           onFlag={handleFlagListing}
         />
@@ -373,7 +392,10 @@ export default function MADashboardPage() {
 
       {suspendSellerId && (
         <SuspendSellerModal
-          seller={sellersData.approved.find(s => s.uid === suspendSellerId) || sellersData.suspended.find(s => s.uid === suspendSellerId)}
+          seller={
+            sellersData.approved.find((s) => s.uid === suspendSellerId) ||
+            sellersData.suspended.find((s) => s.uid === suspendSellerId)
+          }
           onClose={() => setSuspendSellerId(null)}
           onConfirm={handleSuspendSeller}
         />
@@ -381,7 +403,7 @@ export default function MADashboardPage() {
 
       {markPaidOrder && (
         <MarkPaidModal
-          payout={payoutsData.payouts.find(p => p.id === markPaidOrder)}
+          payout={payoutsData.payouts.find((p) => p.id === markPaidOrder)}
           onClose={() => setMarkPaidOrder(null)}
           onConfirm={handleMarkPaid}
         />

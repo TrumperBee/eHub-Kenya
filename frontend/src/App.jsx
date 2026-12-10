@@ -91,6 +91,16 @@ function AppContent() {
   const [maintenanceChecked, setMaintenanceChecked] = useState(false);
   const [maintenanceEnabled, setMaintenanceEnabled] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
+  const [isDesktop, setIsDesktop] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)');
+    const handleChange = (event) => setIsDesktop(event.matches);
+    media.addEventListener?.('change', handleChange);
+    return () => media.removeEventListener?.('change', handleChange);
+  }, []);
 
   // Live maintenance flag. Failures (e.g. a rules change not deployed yet) fail
   // open so a settings read can never take the marketplace down on its own.
@@ -176,13 +186,39 @@ function AppContent() {
     <>
         <BrowserRouter>
           <Toaster
-            position="top-right"
+            position={isDesktop ? 'bottom-right' : 'top-center'}
+            gutter={10}
+            containerStyle={isDesktop ? { bottom: 24, right: 24 } : { top: 66 }}
             toastOptions={{
+              duration: 3000,
               style: {
-                background: '#003BFF',
+                background: '#001E7A',
                 color: '#FFFFFF',
                 borderRadius: '12px',
+                border: '1px solid rgba(255,255,255,0.12)',
                 fontFamily: 'Inter, sans-serif',
+                fontSize: '13px',
+                maxWidth: '360px',
+              },
+              success: {
+                duration: 3000,
+                style: {
+                  background: '#16a34a',
+                  color: '#FFFFFF',
+                  borderRadius: '12px',
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '13px',
+                },
+              },
+              error: {
+                duration: 3000,
+                style: {
+                  background: '#dc2626',
+                  color: '#FFFFFF',
+                  borderRadius: '12px',
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '13px',
+                },
               },
             }}
           />

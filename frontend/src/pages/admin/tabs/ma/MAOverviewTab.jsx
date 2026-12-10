@@ -1,122 +1,195 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
+import { EmptyState, ErrorState, Icon, Skeleton, T, timeAgo } from '../../components/MAUI';
+
+function TrendLine({ trend = 0, label = 'vs yesterday' }) {
+  const up = trend > 0;
+  const down = trend < 0;
+  const color = up ? '#4ADE80' : down ? '#F87171' : 'rgba(255,255,255,0.4)';
+  return (
+    <div className="flex items-center gap-1.5 mt-2.5">
+      <Icon name={up ? 'arrowUp' : down ? 'arrowDown' : 'arrowRight'} size={13} style={{ color }} />
+      <span className="text-[11px] font-bold" style={{ color }}>
+        {Math.abs(trend)}%
+      </span>
+      <span className="text-[11px]" style={{ color: T.muted }}>{label}</span>
+    </div>
+  );
+}
 
 function StatCard({ label, value, trend, trendLabel, icon, loading }) {
-  const trendColor = trend > 0 ? '#16A34A' : trend < 0 ? '#C8102E' : '#6B7280';
-  const trendIcon = trend > 0 ? '↑' : trend < 0 ? '↓' : '→';
-
   if (loading) {
     return (
-      <div className="bg-[#001E7A] rounded-2xl p-5 animate-pulse" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-        <div className="h-4 w-24 bg-white/10 rounded mb-3" />
-        <div className="h-8 w-32 bg-white/10 rounded" />
-        <div className="h-4 w-20 bg-white/10 rounded mt-2" />
+      <div
+        className="rounded-xl"
+        style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 20 }}
+      >
+        <div className="flex items-start justify-between">
+          <Skeleton style={{ width: 92, height: 10 }} />
+          <Skeleton style={{ width: 32, height: 32, borderRadius: 9 }} />
+        </div>
+        <Skeleton className="mt-4" style={{ width: '70%', height: 30 }} />
+        <Skeleton className="mt-3" style={{ width: 96, height: 10 }} />
       </div>
     );
   }
 
   return (
-    <div className="bg-[#001E7A] rounded-2xl p-5" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-white/50">{label}</p>
-          <p className="font-heading text-2xl lg:text-3xl font-bold text-white mt-1 truncate">{value}</p>
-          <div className="flex items-center gap-1.5 mt-2">
-            <span className="text-[11px] font-bold" style={{ color: trendColor }}>{trendIcon} {Math.abs(trend)}%</span>
-            <span className="text-[11px] text-white/40">{trendLabel}</span>
-          </div>
-        </div>
-        <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ background: 'rgba(0,59,255,0.2)' }}>
+    <div
+      className="rounded-xl"
+      style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 12, padding: 20 }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p
+          className="text-[10px] font-bold uppercase tracking-[0.14em] leading-snug"
+          style={{ color: 'rgba(255,255,255,0.5)' }}
+        >
+          {label}
+        </p>
+        <span
+          className="flex items-center justify-center shrink-0"
+          style={{ width: 32, height: 32, borderRadius: 9, background: 'rgba(0,59,255,0.2)', color: '#8FB0FF' }}
+        >
           {icon}
-        </div>
+        </span>
       </div>
+      <p
+        className="font-bold text-white truncate"
+        style={{ fontSize: 'clamp(1.25rem, 4.6vw, 2rem)', lineHeight: 1.15, marginTop: 8, whiteSpace: 'nowrap' }}
+      >
+        {value}
+      </p>
+      <TrendLine trend={trend} label={trendLabel} />
     </div>
   );
 }
 
-function ActivityItem({ item }) {
-  const iconColors = {
-    dispute: '#F97316',
-    paid: '#16A34A',
-    completed: '#003BFF',
-    credentials: '#7C3AED',
-    create: '#6B7280',
-    seller_application: '#D4AF37',
-  };
+const ACTIVITY_META = {
+  seller_application: { icon: 'userPlus', color: '#60A5FA', bg: 'rgba(96,165,250,0.16)', tab: 'sellers' },
+  completed: { icon: 'check', color: '#4ADE80', bg: 'rgba(22,163,74,0.16)', tab: 'orders' },
+  dispute: { icon: 'alert', color: '#FB923C', bg: 'rgba(249,115,22,0.16)', tab: 'orders' },
+  paid: { icon: 'currency', color: '#60A5FA', bg: 'rgba(0,59,255,0.18)', tab: 'payouts' },
+  credentials: { icon: 'shield', color: '#C4B5FD', bg: 'rgba(167,139,250,0.16)', tab: 'orders' },
+  created: { icon: 'clock', color: 'rgba(255,255,255,0.55)', bg: 'rgba(255,255,255,0.08)', tab: 'orders' },
+  create: { icon: 'clock', color: 'rgba(255,255,255,0.55)', bg: 'rgba(255,255,255,0.08)', tab: 'orders' },
+};
 
-  const bgColors = {
-    dispute: 'rgba(249,115,22,0.15)',
-    paid: 'rgba(22,163,74,0.15)',
-    completed: 'rgba(0,59,255,0.15)',
-    credentials: 'rgba(124,58,237,0.15)',
-    create: 'rgba(107,114,128,0.15)',
-    seller_application: 'rgba(212,175,55,0.15)',
+function cleanMessage(message = '') {
+  return message
+    .replace(/[\u2600-\u27BF]|\uFE0F|[\u{1F000}-\u{1FAFF}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function ActivityItem({ item, onNavigate }) {
+  const meta = ACTIVITY_META[item.type] || {
+    icon: 'bell',
+    color: '#8FB0FF',
+    bg: 'rgba(0,59,255,0.15)',
+    tab: 'overview',
   };
 
   return (
-    <button className="w-full p-4 rounded-xl text-left transition-colors hover:bg-white/5 flex items-start gap-3" style={{ background: bgColors[item.type] || 'transparent', border: '1px solid rgba(255,255,255,0.05)' }}>
-      <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-lg" style={{ background: bgColors[item.type] || 'rgba(255,255,255,0.05)' }}>
-        {item.icon}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm text-white">{item.message}</p>
-        <p className="text-[11px] text-white/40 mt-0.5">{item.relativeTime}</p>
-      </div>
+    <button
+      type="button"
+      onClick={() => onNavigate?.(meta.tab)}
+      className="w-full text-left transition-colors hover:brightness-110"
+      style={{
+        background: T.card,
+        border: `1px solid ${T.borderSoft}`,
+        borderRadius: 8,
+        padding: '12px 16px',
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 12,
+      }}
+    >
+      <span
+        className="flex items-center justify-center shrink-0"
+        style={{ width: 26, height: 26, borderRadius: '50%', background: meta.bg, color: meta.color }}
+      >
+        <Icon name={meta.icon} size={14} />
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-white leading-snug" style={{ fontSize: '0.9rem' }}>
+          {cleanMessage(item.message)}
+        </span>
+        <span className="block mt-0.5" style={{ fontSize: '0.75rem', color: T.muted }}>
+          {item.relativeTime || timeAgo(item.time)}
+        </span>
+      </span>
+      <Icon name="chevronRight" size={14} className="mt-1 shrink-0" style={{ color: 'rgba(255,255,255,0.25)' }} />
     </button>
   );
 }
 
-function PlatformHealthItem({ label, value, icon }) {
+function HealthItem({ label, value, icon, color }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
-      <div className="w-8 h-8 rounded-lg flex items-center justify-center text-lg shrink-0" style={{ background: 'rgba(0,59,255,0.15)' }}>
+    <div
+      className="flex items-center gap-3"
+      style={{ background: T.card, border: `1px solid ${T.borderSoft}`, borderRadius: 10, padding: '12px 14px' }}
+    >
+      <span
+        className="flex items-center justify-center shrink-0"
+        style={{ width: 32, height: 32, borderRadius: 9, background: `${color}22`, color }}
+      >
         {icon}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-white/50">{label}</p>
-        <p className="font-heading text-lg font-bold text-white">{value}</p>
+      </span>
+      <div className="min-w-0">
+        <p className="text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: T.muted }}>{label}</p>
+        <p className="font-bold text-white leading-tight" style={{ fontSize: '1.05rem' }}>{value}</p>
       </div>
     </div>
   );
 }
 
-export default function OverviewTab({ data, loading, onRefresh }) {
+export default function OverviewTab({ data, loading, error, onRefresh, onNavigate }) {
   const [refreshing, setRefreshing] = useState(false);
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await onRefresh();
-    setRefreshing(false);
+    try {
+      await onRefresh?.();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  if (!data && loading) {
+  if (loading) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="space-y-5">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <StatCard key={i} loading={true} />
+            <StatCard key={i} loading />
           ))}
         </div>
-        <div className="space-y-3">
+        <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-14 bg-white/5 rounded-xl" style={{ border: '1px solid rgba(255,255,255,0.05)' }} />
+            <Skeleton key={i} style={{ height: 54, borderRadius: 8 }} />
           ))}
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-20 bg-white/5 rounded-xl" style={{ border: '1px solid rgba(255,255,255,0.05)' }} />
+            <Skeleton key={i} style={{ height: 58, borderRadius: 10 }} />
           ))}
         </div>
       </div>
     );
   }
 
+  if (error && !data) {
+    return <ErrorState message={error} onRetry={onRefresh} />;
+  }
+
   if (!data) {
     return (
-      <div className="bg-white/5 rounded-2xl p-8 text-center" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-        <p className="text-white/50">Failed to load overview data</p>
-        <button onClick={handleRefresh} className="mt-4 btn-primary inline-flex">Retry</button>
-      </div>
+      <EmptyState
+        icon="inbox"
+        title="No overview data"
+        description="The dashboard summary is not available right now."
+        actionLabel="Refresh"
+        onAction={onRefresh}
+      />
     );
   }
 
@@ -125,82 +198,111 @@ export default function OverviewTab({ data, loading, onRefresh }) {
   const health = data.platformHealth || {};
 
   return (
-    <div className="space-y-6">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="space-y-5">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: T.muted }}>
+            Marketplace performance
+          </p>
+          <h2 className="text-base md:text-lg font-bold mt-0.5">Today at a glance</h2>
+        </div>
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={refreshing}
+          className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-opacity disabled:opacity-60"
+          style={{ background: 'rgba(255,255,255,0.06)', border: `1px solid ${T.border}`, color: T.secondary }}
+        >
+          <Icon name="refresh" size={14} className={refreshing ? 'ma-spin' : ''} />
+          <span className="hidden md:inline">{refreshing ? 'Refreshing' : 'Refresh'}</span>
+        </button>
+      </div>
+
+      {error && (
+        <div
+          className="rounded-lg px-3 py-2 text-xs"
+          style={{ background: 'rgba(220,38,38,0.1)', border: '1px solid rgba(220,38,38,0.3)', color: '#FCA5A5' }}
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         <StatCard
           label="Total Revenue"
           value={formatKES(kpis.totalRevenue || 0)}
           trend={kpis.revenueTrend || 0}
           trendLabel="vs yesterday"
-          icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/></svg>}
-          loading={loading}
+          icon={<Icon name="currency" size={17} />}
         />
         <StatCard
-          label="Platform Fees Earned"
+          label="Platform Fees"
           value={formatKES(kpis.platformFeesEarned || 0)}
           trend={kpis.feesTrend || 0}
           trendLabel="vs yesterday"
-          icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>}
-          loading={loading}
+          icon={<Icon name="wallet" size={17} />}
         />
         <StatCard
           label="Orders Today"
           value={kpis.ordersToday || 0}
           trend={kpis.ordersTrend || 0}
           trendLabel="vs yesterday"
-          icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>}
-          loading={loading}
+          icon={<Icon name="cart" size={17} />}
         />
         <StatCard
           label="Pending Approvals"
           value={kpis.pendingApprovals || 0}
           trend={kpis.approvalsTrend || 0}
           trendLabel="new applications"
-          icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>}
-          loading={loading}
+          icon={<Icon name="userPlus" size={17} />}
         />
       </div>
 
-      {/* Recent Activity Feed */}
-      <div className="bg-white/5 rounded-2xl" style={{ border: '1px solid rgba(255,255,255,0.1)' }}>
-        <div className="p-4 border-b flex items-center justify-between" style={{ borderColor: 'rgba(255,255,255,0.1)' }}>
-          <h3 className="font-heading text-base font-bold">Recent Activity</h3>
-          <button onClick={handleRefresh} disabled={refreshing} className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/5 transition-colors disabled:opacity-60" style={{ background: 'rgba(255,255,255,0.05)' }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={refreshing ? 'animate-spin' : ''}><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          </button>
+      <section>
+        <div className="flex items-center justify-between mb-2.5">
+          <h3 className="text-sm font-bold">Recent Activity</h3>
+          <span className="text-[11px]" style={{ color: T.muted }}>Tap an item to open it</span>
         </div>
-        <div className="p-4 space-y-2 max-h-[400px] overflow-y-auto">
+        <div className="space-y-2">
           {activity.length === 0 ? (
-            <div className="text-center py-8 text-white/40">
-              <p>No recent activity</p>
-            </div>
+            <EmptyState
+              icon="inbox"
+              title="No recent activity"
+              description="Orders, payouts and seller applications will appear here as they happen."
+              actionLabel="Refresh"
+              onAction={handleRefresh}
+            />
           ) : (
-            activity.map((item, i) => (
-              <ActivityItem key={i} item={item} />
+            activity.map((item, index) => (
+              <ActivityItem key={`${item.type}-${item.time}-${index}`} item={item} onNavigate={onNavigate} />
             ))
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Platform Health Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <PlatformHealthItem
-          label="Active Listings"
-          value={health.activeListings || 0}
-          icon={<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>}
-        />
-        <PlatformHealthItem
-          label="Total Users"
-          value={health.totalUsers || 0}
-          icon={<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#003BFF" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>}
-        />
-        <PlatformHealthItem
-          label="Suspended Sellers"
-          value={health.suspendedSellers || 0}
-          icon={<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C8102E" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>}
-        />
-      </div>
+      <section>
+        <h3 className="text-sm font-bold mb-2.5">Platform Health</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <HealthItem
+            label="Active Listings"
+            value={health.activeListings || 0}
+            color="#60A5FA"
+            icon={<Icon name="package" size={16} />}
+          />
+          <HealthItem
+            label="Total Users"
+            value={health.totalUsers || 0}
+            color="#4ADE80"
+            icon={<Icon name="users" size={16} />}
+          />
+          <HealthItem
+            label="Suspended Sellers"
+            value={health.suspendedSellers || 0}
+            color="#F87171"
+            icon={<Icon name="shield" size={16} />}
+          />
+        </div>
+      </section>
     </div>
   );
 }
