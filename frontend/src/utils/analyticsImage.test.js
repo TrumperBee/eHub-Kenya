@@ -8,6 +8,7 @@ import {
   analyticsImageFileName,
   analyticsFooterDate,
   analyticsImageLayout,
+  chartImageFileName,
 } from './analyticsImage.js';
 
 test('export is a square image with a footer bar', () => {
@@ -47,4 +48,14 @@ test('degenerate dimensions do not produce NaN', () => {
   const layout = analyticsImageLayout(0, 0);
   assert.ok(Number.isFinite(layout.x) && Number.isFinite(layout.y));
   assert.ok(layout.width > 0 && layout.height > 0);
+});
+
+test('chart exports use a readable slug and local date', () => {
+  const date = new Date(2026, 10, 22);
+  assert.equal(chartImageFileName('revenue', date), 'ehubmarket-revenue-2026-11-22.png');
+  assert.equal(
+    chartImageFileName('Orders By Status', date),
+    'ehubmarket-orders-by-status-2026-11-22.png'
+  );
+  assert.equal(chartImageFileName('', date), 'ehubmarket-chart-2026-11-22.png');
 });

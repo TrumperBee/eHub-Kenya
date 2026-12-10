@@ -15,6 +15,17 @@ export function analyticsImageFileName(date = new Date()) {
   return `ehubmarket-stats-${analyticsDateStamp(date)}.png`;
 }
 
+/** Per-chart export name, e.g. ehubmarket-revenue-2026-11-22.png. */
+export function chartImageFileName(chartName, date = new Date()) {
+  const slug =
+    String(chartName || 'chart')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'chart';
+  return `ehubmarket-${slug}-${analyticsDateStamp(date)}.png`;
+}
+
 export function analyticsFooterDate(date = new Date()) {
   return new Intl.DateTimeFormat('en-KE', {
     day: '2-digit',

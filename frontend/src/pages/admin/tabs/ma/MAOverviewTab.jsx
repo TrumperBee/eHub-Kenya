@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
 import { EmptyState, ErrorState, Icon, Skeleton, T, timeAgo } from '../../components/MAUI';
+import MAChartsSection, { MAChartsSkeleton } from '../../components/MACharts';
 
 function TrendLine({ trend = 0, label = 'vs yesterday' }) {
   const up = trend > 0;
@@ -163,6 +164,7 @@ export default function OverviewTab({ data, loading, error, onRefresh, onNavigat
             <StatCard key={i} loading />
           ))}
         </div>
+        <MAChartsSkeleton />
         <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, i) => (
             <Skeleton key={i} style={{ height: 54, borderRadius: 8 }} />
@@ -257,6 +259,8 @@ export default function OverviewTab({ data, loading, error, onRefresh, onNavigat
           icon={<Icon name="userPlus" size={17} />}
         />
       </div>
+
+      <MAChartsSection analytics={data.analytics} />
 
       <section>
         <div className="flex items-center justify-between mb-2.5">

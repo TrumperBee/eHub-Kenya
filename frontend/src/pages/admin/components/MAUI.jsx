@@ -202,6 +202,13 @@ const ICONS = {
       <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" />
     </>
   ),
+  download: (
+    <>
+      <path d="M12 3v12" />
+      <path d="m7 11 5 5 5-5" />
+      <path d="M4 21h16" />
+    </>
+  ),
   spinner: <path d="M21 12a9 9 0 1 1-6.2-8.5" />,
 };
 

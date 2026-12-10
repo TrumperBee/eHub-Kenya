@@ -606,6 +606,108 @@ router.get('/dashboard/overview', verifyMarketplaceAdminToken, async (req, res, 
       : (platformFeesToday > 0 ? 100 : 0);
     const approvalsTrend = pendingSellerUids.length > 0 ? 0 : 0; // Simplified
 
+    // --- Chart data for the Overview tab (last 30 days) ---
+    const CHART_DAYS = 30;
+    const chartStatuses = [
+      'pending_payment',
+      'awaiting_seller_delivery',
+      'completed',
+      'disputed',
+      'payment_failed',
+    ];
+    const chartStatusLabels = {
+      pending_payment: 'Pending payment',
+      awaiting_seller_delivery: 'Awaiting delivery',
+      completed: 'Completed',
+      disputed: 'Disputed',
+      payment_failed: 'Payment failed',
+    };
+
+    const startOfWindow = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - (CHART_DAYS - 1)
+    );
+    const startOfWindowMs = startOfWindow.getTime();
+    const nowMs = now.getTime();
+    const dayKey = (date) => {
+      const d = date instanceof Date ? date : new Date(date);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const dayLabel = (date) =>
+      date.toLocaleDateString('en-KE', { day: '2-digit', month: 'short' });
+
+    const revenueSeries = [];
+    const registrationSeries = [];
+    const revenueBuckets = new Map();
+    const registrationBuckets = new Map();
+
+    for (let i = CHART_DAYS - 1; i >= 0; i--) {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const key = dayKey(day);
+      const label = dayLabel(day);
+      const revenueBucket = { date: key, label, value: 0 };
+      revenueSeries.push(revenueBucket);
+      revenueBuckets.set(key, revenueBucket);
+      const registrationBucket = { date: key, label, value: 0 };
+      registrationSeries.push(registrationBucket);
+      registrationBuckets.set(key, registrationBucket);
+    }
+
+    allCompletedOrders.docs.forEach((doc) => {
+      const data = doc.data();
+      const completedMs = toTimestampMs(
+        data.completedAt || data.updatedAt || data.createdAt
+      );
+      if (!completedMs || completedMs < startOfWindowMs || completedMs > nowMs) return;
+      const bucket = revenueBuckets.get(dayKey(new Date(completedMs)));
+      if (bucket) bucket.value += Number(data.amount) || 0;
+    });
+
+    totalUsersSnap.docs.forEach((doc) => {
+      const data = doc.data();
+      const registeredMs = toTimestampMs(data.createdAt);
+      if (!registeredMs || registeredMs < startOfWindowMs || registeredMs > nowMs) return;
+      const bucket = registrationBuckets.get(dayKey(new Date(registeredMs)));
+      if (bucket) bucket.value += 1;
+    });
+
+    const sellerSales = new Map();
+    allCompletedOrders.docs.forEach((doc) => {
+      const data = doc.data();
+      const name =
+        data.sellerUsername ||
+        data.sellerName ||
+        data.sellerDisplayName ||
+        'Unknown seller';
+      sellerSales.set(name, (sellerSales.get(name) || 0) + 1);
+    });
+    const topSellers = Array.from(sellerSales, ([name, orders]) => ({ name, orders }))
+      .sort((a, b) => b.orders - a.orders)
+      .slice(0, 5);
+
+    // Count aggregation keeps this cheap instead of downloading every order.
+    let statusCounts = [];
+    try {
+      statusCounts = await Promise.all(
+        chartStatuses.map((status) =>
+          adminDb.collection('orders').where('status', '==', status).count().get()
+        )
+      );
+    } catch (err) {
+      console.error('Failed to count orders by status:', err.message);
+    }
+    const countForStatus = (index) => {
+      const snapshot = statusCounts[index];
+      if (!snapshot || typeof snapshot.data !== 'function') return 0;
+      return Number(snapshot.data().count) || 0;
+    };
+    const statusBreakdown = chartStatuses.map((status, index) => ({
+      status,
+      label: chartStatusLabels[status],
+      count: countForStatus(index),
+    }));
+
     // Build activity feed from recent orders and other events
     const activity = [];
     
@@ -687,6 +789,13 @@ router.get('/dashboard/overview', verifyMarketplaceAdminToken, async (req, res, 
         approvalsTrend,
       },
       activity: limitedActivity,
+      analytics: {
+        days: CHART_DAYS,
+        revenueSeries,
+        registrationSeries,
+        statusBreakdown,
+        topSellers,
+      },
       platformHealth: {
         activeListings: activeListingsSnap.size,
         totalUsers: totalUsersSnap.size,
