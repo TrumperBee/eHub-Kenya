@@ -1,16 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMA } from '../../context/MarketplaceAdminContext';
 import { Loader2, Eye, EyeOff } from 'lucide-react';
 
 export default function MALoginPage() {
   const navigate = useNavigate();
-  const { login } = useMA();
+  const { admin, loading: authLoading, login } = useMA();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Users with the marketplaceAdmin claim are signed in automatically from
+  // their existing eHub session, so never show them the legacy password form.
+  useEffect(() => {
+    if (!authLoading && admin) {
+      navigate('/marketplace-admin/dashboard', { replace: true });
+    }
+  }, [admin, authLoading, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

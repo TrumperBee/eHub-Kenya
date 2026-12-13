@@ -7,6 +7,29 @@ export const getMAToken = () => localStorage.getItem(MA_TOKEN_KEY);
 export const setMAToken = (token) => localStorage.setItem(MA_TOKEN_KEY, token);
 export const clearMAToken = () => localStorage.removeItem(MA_TOKEN_KEY);
 
+// A revoked marketplace admin is rejected with 401 by the backend on the very
+// next request. Clear the stale session and bounce them out of the dashboard.
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const url = String(error?.config?.url || '');
+    const isMarketplaceAdminCall =
+      url.includes('/api/marketplace-admin/') &&
+      !url.includes('/login') &&
+      !url.includes('/session');
+    if (error?.response?.status === 401 && isMarketplaceAdminCall) {
+      clearMAToken();
+      if (
+        typeof window !== 'undefined' &&
+        window.location.pathname.startsWith('/marketplace-admin/dashboard')
+      ) {
+        window.location.replace('/marketplace-admin');
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
 const authHeaders = () => {
   const token = getMAToken();
   if (!token || token === 'undefined' || token === 'null') {
@@ -19,6 +42,15 @@ export const loginMarketplaceAdmin = async (username, password) => {
   const { data } = await axios.post(
     `${BACKEND_URL}/api/marketplace-admin/login`,
     { username, password },
+    { headers: { 'Content-Type': 'application/json' } }
+  );
+  return data;
+};
+
+export const createMarketplaceAdminSession = async (idToken) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/session`,
+    { idToken },
     { headers: { 'Content-Type': 'application/json' } }
   );
   return data;

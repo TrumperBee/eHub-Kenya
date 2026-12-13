@@ -1,37 +1,70 @@
+/* eslint-disable react-refresh/only-export-components -- context + hook live together */
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { getMAToken, setMAToken, clearMAToken } from '../services/marketplaceAdminService';
-import { getMAProfile, loginMarketplaceAdmin } from '../services/marketplaceAdminService';
+import {
+  getMAToken,
+  setMAToken,
+  clearMAToken,
+  getMAProfile,
+  loginMarketplaceAdmin,
+  createMarketplaceAdminSession,
+} from '../services/marketplaceAdminService';
+import { useAuth } from './AuthContext';
 
 const MAContext = createContext(null);
 
 export function MAProvider({ children }) {
+  const { currentUser, loading: authLoading } = useAuth();
   const [admin, setAdmin] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const checkAuth = useCallback(async () => {
-    const token = getMAToken();
-    if (!token) {
-      setLoading(false);
-      return;
-    }
     try {
-      const { success, admin: profile } = await getMAProfile();
-      if (success) {
-        setAdmin(profile);
-      } else {
+      // A live Control Centre session always wins.
+      const token = getMAToken();
+      if (token) {
+        try {
+          const { success, admin: profile } = await getMAProfile();
+          if (success) {
+            setAdmin(profile);
+            return;
+          }
+        } catch {
+          // Expired or revoked session: fall through to Firebase auth.
+        }
         clearMAToken();
       }
-    } catch (err) {
+
+      // Marketplace admins assigned from the super admin dashboard sign in
+      // with their normal eHub account. Exchange their Firebase ID token for a
+      // Control Centre session when the custom claim is present.
+      if (!currentUser) return;
+
+      const tokenResult = await currentUser.getIdTokenResult(true);
+      const claims = tokenResult.claims || {};
+      if (claims.marketplaceAdmin !== true && claims.role !== 'marketplace_admin') {
+        return;
+      }
+
+      const idToken = await currentUser.getIdToken();
+      const { success, token: sessionToken, admin: profile } =
+        await createMarketplaceAdminSession(idToken);
+      if (success) {
+        setMAToken(sessionToken);
+        setAdmin(profile);
+      }
+    } catch {
       clearMAToken();
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
+    if (authLoading) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- session bootstrap is intentional
     checkAuth();
-  }, [checkAuth]);
+  }, [authLoading, checkAuth]);
 
   const login = async (username, password) => {
     setError(null);

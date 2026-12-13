@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { adminDb } = require('../services/firebaseAdmin');
+const { adminAuth, adminDb } = require('../services/firebaseAdmin');
 
 const MARKETPLACE_ADMIN_JWT_SECRET = process.env.MARKETPLACE_ADMIN_JWT_SECRET;
 
@@ -28,6 +28,41 @@ async function verifyMarketplaceAdminToken(req, res, next) {
     
     if (decoded.role !== 'marketplace_admin') {
       return res.status(403).json({ success: false, error: 'Invalid token role' });
+    }
+
+    // Sessions created from a Firebase custom claim are re-checked on every
+    // request so revoking the role ends the Control Centre session at once.
+    if (decoded.authType === 'firebase') {
+      let authUser;
+      try {
+        authUser = await adminAuth.getUser(decoded.adminId);
+      } catch (err) {
+        if (err.code === 'auth/user-not-found') {
+          return res.status(401).json({ success: false, error: 'Admin not found' });
+        }
+        throw err;
+      }
+
+      const claims = authUser.customClaims || {};
+      if (claims.marketplaceAdmin !== true && claims.role !== 'marketplace_admin') {
+        return res.status(401).json({ success: false, error: 'Marketplace admin access revoked' });
+      }
+
+      const profileSnap = await adminDb
+        .doc(`users/${decoded.adminId}`)
+        .get()
+        .catch(() => null);
+      const profile = profileSnap?.exists ? profileSnap.data() : {};
+
+      req.marketplaceAdmin = {
+        adminId: decoded.adminId,
+        uid: decoded.adminId,
+        username: profile.username || '',
+        displayName: profile.displayName || authUser.displayName || '',
+        email: authUser.email || '',
+        permissions: decoded.permissions || null,
+      };
+      return next();
     }
 
     const adminDoc = await adminDb.collection('marketplaceAdmins').doc(decoded.adminId).get();

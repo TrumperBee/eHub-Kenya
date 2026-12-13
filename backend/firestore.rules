@@ -46,7 +46,9 @@ service cloud.firestore {
       return [
         'uid', 'role', 'sellerApproved', 'sellerRating', 'sellerTotalRatings',
         'totalSales', 'completedSalesCount', 'totalPurchases', 'statsCounted', 'disabled', 'banned',
-        'warnings', 'suspended', 'suspendedAt', 'suspensionReason', 'createdAt'
+        'warnings', 'suspended', 'suspendedAt', 'suspensionReason', 'createdAt',
+        'marketplaceAdmin', 'marketplaceAdminAssignedAt', 'marketplaceAdminAssignedBy',
+        'marketplaceAdminAssignedByEmail', 'marketplaceAdminRevokedAt', 'marketplaceAdminRevokedBy'
       ];
     }
 
@@ -294,6 +296,20 @@ service cloud.firestore {
     // All operations go through the backend (Admin SDK) only.
     match /marketplaceAdmins/{adminId} {
       allow read, write: if false;
+    }
+
+    // Append-only audit trail of privileged marketplace actions.
+    // SECURITY: only the backend (Admin SDK) writes entries. Clients can never
+    // create, edit or delete a log, so the history cannot be tampered with.
+    // Reads are limited to the super admin and users holding the
+    // marketplaceAdmin custom claim.
+    match /auditLogs/{logId} {
+      allow read: if isLoggedIn() && (
+        request.auth.token.get('marketplaceAdmin', false) == true ||
+        request.auth.token.get('superAdmin', false) == true ||
+        isAdmin()
+      );
+      allow create, update, delete: if false;
     }
 
     // Root notification feed (legacy + backend notifications).

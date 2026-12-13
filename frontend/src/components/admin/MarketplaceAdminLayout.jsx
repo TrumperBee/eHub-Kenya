@@ -93,7 +93,7 @@ function NotificationButton({ unreadCount, onClick }) {
 }
 
 export default function MarketplaceAdminLayout() {
-  const { admin, logout } = useMA();
+  const { admin, loading: authLoading, logout } = useMA();
   const navigate = useNavigate();
   const location = useLocation();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -103,6 +103,12 @@ export default function MarketplaceAdminLayout() {
 
   const activeTab = activeTabFromPath(location.pathname);
   const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) || NAV_ITEMS[0];
+
+  useEffect(() => {
+    if (!authLoading && !admin) {
+      navigate('/marketplace-admin', { replace: true });
+    }
+  }, [admin, authLoading, navigate]);
 
   useEffect(() => {
     const onKey = (event) => {

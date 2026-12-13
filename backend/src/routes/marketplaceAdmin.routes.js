@@ -12,6 +12,7 @@ const {
   sendDisputeResolvedEmail,
   getUserEmail,
 } = require('../services/emailService');
+const { logAction } = require('../services/auditLog');
 
 const MARKETPLACE_ADMIN_JWT_SECRET = process.env.MARKETPLACE_ADMIN_JWT_SECRET;
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim();
@@ -76,6 +77,27 @@ function sendRouteError(req, res, err) {
   });
 }
 
+// Actor details for the audit trail. Firebase-claim sessions carry the real
+// uid + email, while legacy username/password sessions fall back to the
+// username they signed in with.
+function auditActor(req) {
+  const admin = req.marketplaceAdmin || {};
+  return {
+    actorUid: admin.uid || admin.adminId || '',
+    actorEmail: admin.email || admin.username || '',
+    actorRole: 'marketplaceAdmin',
+    ip: req.ip,
+  };
+}
+
+function shortOrderId(orderId) {
+  return String(orderId || '').slice(0, 8).toUpperCase();
+}
+
+function sellerHandle(userData = {}, fallbackUid = '') {
+  return userData.username || userData.displayName || fallbackUid || 'unknown seller';
+}
+
 async function getPrivateContact(uid) {
   if (!uid) return {};
   try {
@@ -131,9 +153,9 @@ const DEFAULT_PERMISSIONS = {
   viewAnalytics: true
 };
 
-function generateToken(adminId, permissions) {
+function generateToken(adminId, permissions, authType = 'legacy') {
   return jwt.sign(
-    { role: 'marketplace_admin', adminId, permissions },
+    { role: 'marketplace_admin', adminId, permissions, authType },
     MARKETPLACE_ADMIN_JWT_SECRET,
     { expiresIn: '12h' }
   );
@@ -182,6 +204,51 @@ router.post('/login', async (req, res, next) => {
     });
   } catch (err) {
     return sendRouteError(req, res, err);
+  }
+});
+
+/**
+ * POST /api/marketplace-admin/session
+ * Exchanges a Firebase ID token carrying the marketplaceAdmin custom claim for
+ * a short-lived Control Centre session. This is how users assigned from the
+ * super admin dashboard enter the portal after their next login.
+ */
+router.post('/session', async (req, res) => {
+  try {
+    const idToken = String(req.body?.idToken || '').trim();
+    if (!idToken) {
+      return res.status(400).json({ success: false, error: 'A Firebase ID token is required' });
+    }
+
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    const claims = decoded || {};
+    if (claims.marketplaceAdmin !== true && claims.role !== 'marketplace_admin') {
+      return res.status(403).json({ success: false, error: 'Marketplace admin access required' });
+    }
+
+    const [userSnap, authUser] = await Promise.all([
+      adminDb.doc(`users/${decoded.uid}`).get(),
+      adminAuth.getUser(decoded.uid),
+    ]);
+    const profile = userSnap.exists ? userSnap.data() : {};
+    const permissions = DEFAULT_PERMISSIONS;
+    const token = generateToken(decoded.uid, permissions, 'firebase');
+
+    return res.json({
+      success: true,
+      token,
+      admin: {
+        adminId: decoded.uid,
+        uid: decoded.uid,
+        username: profile.username || '',
+        displayName: profile.displayName || authUser.displayName || '',
+        email: authUser.email || decoded.email || '',
+        permissions,
+      },
+    });
+  } catch (err) {
+    console.error('Marketplace admin session error:', err.code || err.message);
+    return res.status(401).json({ success: false, error: 'Could not verify your account' });
   }
 });
 
@@ -986,6 +1053,18 @@ router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, r
       console.error('Approval email failed:', emailErr);
     }
 
+    await logAction({
+      ...auditActor(req),
+      action: 'seller.approved',
+      targetType: 'seller',
+      targetId: uid,
+      targetDescription: `@${sellerHandle(userData, uid)}`,
+      metadata: {
+        sellerName: userData.displayName || '',
+        role: 'seller',
+      },
+    });
+
     return res.json({ success: true, message: 'Seller approved successfully' });
   } catch (err) {
     return sendRouteError(req, res, err);
@@ -1050,6 +1129,19 @@ router.patch('/sellers/:uid/decline', verifyMarketplaceAdminToken, async (req, r
       console.error('Decline email failed:', emailErr);
     }
 
+    await logAction({
+      ...auditActor(req),
+      action: 'seller.declined',
+      targetType: 'seller',
+      targetId: uid,
+      targetDescription: `@${sellerHandle(userData, uid)}`,
+      metadata: {
+        reason: reason || '',
+        sellerName: userData.displayName || application?.desiredSellerName || '',
+        sellerEmail: contact.email || application?.email || '',
+      },
+    });
+
     return res.json({ success: true, message: 'Seller declined' });
   } catch (err) {
     return sendRouteError(req, res, err);
@@ -1083,6 +1175,18 @@ router.patch('/sellers/:uid/suspend', verifyMarketplaceAdminToken, async (req, r
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    await logAction({
+      ...auditActor(req),
+      action: 'seller.suspended',
+      targetType: 'seller',
+      targetId: uid,
+      targetDescription: `@${sellerHandle(userData, uid)}`,
+      metadata: {
+        reason: reason || 'Suspended by marketplace admin',
+        sellerName: userData.displayName || '',
+      },
+    });
+
     return res.json({ success: true, message: 'Seller suspended' });
   } catch (err) {
     return sendRouteError(req, res, err);
@@ -1114,6 +1218,18 @@ router.patch('/sellers/:uid/reinstate', verifyMarketplaceAdminToken, async (req,
       suspensionReason: admin.firestore.FieldValue.delete(),
       warnings: 0,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await logAction({
+      ...auditActor(req),
+      action: 'seller.reinstated',
+      targetType: 'seller',
+      targetId: uid,
+      targetDescription: `@${sellerHandle(userData, uid)}`,
+      metadata: {
+        sellerName: userData.displayName || '',
+        previousReason: userData.suspensionReason || '',
+      },
     });
 
     return res.json({ success: true, message: 'Seller reinstated' });
@@ -1281,6 +1397,24 @@ router.post('/orders/:orderId/rule-buyer', verifyMarketplaceAdminToken, async (r
       console.error(`Dispute resolution email failed for order ${orderId}:`, emailErr);
     }
 
+    await logAction({
+      ...auditActor(req),
+      action: 'dispute.ruledForBuyer',
+      targetType: 'order',
+      targetId: orderId,
+      targetDescription: `Order #${shortOrderId(orderId)}${
+        order.listingTitle ? ` — ${order.listingTitle}` : ''
+      }`,
+      metadata: {
+        amount: Number(order.amount) || 0,
+        buyerId: order.buyerId || '',
+        sellerId: order.sellerId || '',
+        listingId: order.listingId || '',
+        disputeReason: order.disputeReason || '',
+        resolution: 'buyer_favored',
+      },
+    });
+
     return res.json({ success: true, message: 'Ruled in favor of buyer. Order refunded.' });
   } catch (err) {
     return sendRouteError(req, res, err);
@@ -1345,6 +1479,24 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
     } catch (emailErr) {
       console.error(`Dispute resolution email failed for order ${orderId}:`, emailErr);
     }
+
+    await logAction({
+      ...auditActor(req),
+      action: 'dispute.ruledForSeller',
+      targetType: 'order',
+      targetId: orderId,
+      targetDescription: `Order #${shortOrderId(orderId)}${
+        order.listingTitle ? ` — ${order.listingTitle}` : ''
+      }`,
+      metadata: {
+        amount: Number(order.amount) || 0,
+        buyerId: order.buyerId || '',
+        sellerId: order.sellerId || '',
+        listingId: order.listingId || '',
+        disputeReason: order.disputeReason || '',
+        resolution: 'seller_favored',
+      },
+    });
 
     return res.json({ success: true, message: 'Ruled in favor of seller. Order completed.' });
   } catch (err) {
@@ -1491,6 +1643,23 @@ router.post('/payouts/:orderId/mark-paid', verifyMarketplaceAdminToken, async (r
       console.error(`Payout email failed for order ${orderId}:`, emailErr);
     }
 
+    await logAction({
+      ...auditActor(req),
+      action: 'payout.markedPaid',
+      targetType: 'payout',
+      targetId: orderId,
+      targetDescription: `Payout for Order #${shortOrderId(orderId)} to @${
+        orderData.sellerUsername || orderData.sellerDisplayName || orderData.sellerId || 'seller'
+      }`,
+      metadata: {
+        amount: Number(orderData.amount) || 0,
+        sellerId: orderData.sellerId || '',
+        sellerName: orderData.sellerDisplayName || orderData.sellerUsername || '',
+        listingTitle: orderData.listingTitle || '',
+        sellerPaid: true,
+      },
+    });
+
     return res.json({ success: true, message: 'Payout marked as paid' });
   } catch (err) {
     return sendRouteError(req, res, err);
@@ -1573,6 +1742,7 @@ router.patch('/listings/:listingId/remove', verifyMarketplaceAdminToken, async (
       return res.status(404).json({ success: false, error: 'Listing not found' });
     }
 
+    const listingData = listingSnap.data();
     await listingRef.update({
       status: 'removed',
       removedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1581,6 +1751,27 @@ router.patch('/listings/:listingId/remove', verifyMarketplaceAdminToken, async (
     });
 
     // TODO: Send notification to seller
+
+    const listingSeller =
+      listingData.sellerUsername ||
+      listingData.sellerName ||
+      listingData.sellerDisplayName ||
+      listingData.sellerId ||
+      'seller';
+
+    await logAction({
+      ...auditActor(req),
+      action: 'listing.removed',
+      targetType: 'listing',
+      targetId: listingId,
+      targetDescription: `@${listingSeller}'s listing '${listingData.title || 'Untitled'}'`,
+      metadata: {
+        listingTitle: listingData.title || '',
+        sellerId: listingData.sellerId || '',
+        previousStatus: listingData.status || '',
+        price: Number(listingData.price) || 0,
+      },
+    });
 
     return res.json({ success: true, message: 'Listing removed' });
   } catch (err) {
@@ -1602,6 +1793,7 @@ router.patch('/listings/:listingId/flag', verifyMarketplaceAdminToken, async (re
       return res.status(404).json({ success: false, error: 'Listing not found' });
     }
 
+    const listingData = listingSnap.data();
     await listingRef.update({
       flagged: true,
       flaggedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1610,6 +1802,27 @@ router.patch('/listings/:listingId/flag', verifyMarketplaceAdminToken, async (re
     });
 
     // TODO: Send warning to seller
+
+    const listingSeller =
+      listingData.sellerUsername ||
+      listingData.sellerName ||
+      listingData.sellerDisplayName ||
+      listingData.sellerId ||
+      'seller';
+
+    await logAction({
+      ...auditActor(req),
+      action: 'listing.flagged',
+      targetType: 'listing',
+      targetId: listingId,
+      targetDescription: `@${listingSeller}'s listing '${listingData.title || 'Untitled'}'`,
+      metadata: {
+        listingTitle: listingData.title || '',
+        sellerId: listingData.sellerId || '',
+        status: listingData.status || '',
+        price: Number(listingData.price) || 0,
+      },
+    });
 
     return res.json({ success: true, message: 'Listing flagged' });
   } catch (err) {
