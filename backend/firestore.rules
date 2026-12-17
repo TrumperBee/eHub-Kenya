@@ -292,12 +292,6 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Marketplace Admin accounts — completely inaccessible from client SDK.
-    // All operations go through the backend (Admin SDK) only.
-    match /marketplaceAdmins/{adminId} {
-      allow read, write: if false;
-    }
-
     // Append-only audit trail of privileged marketplace actions.
     // SECURITY: only the backend (Admin SDK) writes entries. Clients can never
     // create, edit or delete a log, so the history cannot be tampered with.

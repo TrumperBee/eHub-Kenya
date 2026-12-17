@@ -13,7 +13,8 @@
 const { Resend } = require('resend');
 const { admin, adminDb } = require('./firebaseAdmin');
 const logger = require('../utils/logger');
-const { PLATFORM_FEE_RATE, platformFee, sellerPayout } = require('../utils/payouts');
+const { platformFee, sellerPayout } = require('../utils/payouts');
+const { getPlatformFeePercent } = require('./adminData');
 const {
   WELCOME_SUBJECT,
   CONGRATULATIONS,
@@ -373,21 +374,21 @@ function payoutRow(label, value, { emphasis } = {}) {
   </tr>`;
 }
 
-function payoutTable(order, sellerPhone) {
-  // The fee line disappears during the zero-fee holiday; restoring
-  // PLATFORM_FEE_RATE > 0 in utils/payouts.js brings it back automatically.
+function payoutTable(order, sellerPhone, feePercent = 0) {
+  // The fee line follows settings/platformFee.feePercent (read fresh by each
+  // caller) so the email always matches the live payout split.
   const feeRow =
-    PLATFORM_FEE_RATE > 0
+    feePercent > 0
       ? payoutRow(
-          `Platform Fee (${Math.round(PLATFORM_FEE_RATE * 100)}%)`,
-          `- ${formatKES(platformFee(order.amount))}`
+          `Platform Fee (${feePercent}%)`,
+          `- ${formatKES(platformFee(order.amount, feePercent))}`
         )
       : '';
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #EEF0F3;border-radius:10px;border-collapse:separate;overflow:hidden;margin:0 0 18px;">
     ${payoutRow('Listing', esc(order.listingTitle || 'Account listing'))}
     ${payoutRow('Sale Amount', formatKES(order.amount))}
     ${feeRow}
-    ${payoutRow('Amount to Send Seller', formatKES(sellerPayout(order.amount)), { emphasis: true })}
+    ${payoutRow('Amount to Send Seller', formatKES(sellerPayout(order.amount, feePercent)), { emphasis: true })}
     ${payoutRow('Seller Display Name', esc(order.sellerDisplayName || 'Not provided'))}
     ${payoutRow('Seller Phone Number', esc(sellerPhone || 'Not provided'))}
   </table>`;
@@ -539,10 +540,11 @@ async function sendAdminPayoutRequiredEmail(order) {
       'Not provided';
     const sellerPhone =
       (seller && (seller.sellerWhatsapp || seller.phoneNumber)) || order.sellerPhone || '';
-    const payout = sellerPayout(order.amount);
+    const feePercent = await getPlatformFeePercent();
+    const payout = sellerPayout(order.amount, feePercent);
 
     const bodyHtml =
-      payoutTable({ ...order, sellerDisplayName: sellerName }, sellerPhone) +
+      payoutTable({ ...order, sellerDisplayName: sellerName }, sellerPhone, feePercent) +
       bodyP('Log in to the admin panel to mark as paid after sending.');
 
     return sendEmail(
@@ -562,7 +564,7 @@ async function sendAdminPayoutRequiredEmail(order) {
         text:
           `Payout required for order ${order.id}: ${order.listingTitle || 'listing'} sold for ` +
           `${formatKES(order.amount)}. ` +
-          (PLATFORM_FEE_RATE > 0 ? `Platform fee ${formatKES(platformFee(order.amount))}. ` : '') +
+          (feePercent > 0 ? `Platform fee ${formatKES(platformFee(order.amount, feePercent))}. ` : '') +
           `Send ${formatKES(payout)} to ${sellerName} (${sellerPhone || 'phone not provided'}). ` +
           `Mark as paid: ${FRONTEND_URL}/hub-command-af29x`,
       }
@@ -965,7 +967,8 @@ async function sendSellerApprovedEmail({ uid, sellerName } = {}) {
         </td>
       </tr>`).join('');
 
-    const rules = [...SELLER_RULES, feeRule()];
+    const feePercent = await getPlatformFeePercent();
+    const rules = [...SELLER_RULES, feeRule(feePercent)];
     const ruleItems = rules
       .map((rule) => `<li style="margin-bottom:6px;">${esc(rule)}</li>`)
       .join('');

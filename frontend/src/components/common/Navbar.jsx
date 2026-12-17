@@ -21,8 +21,31 @@ export default function Navbar() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [isMarketplaceAdmin, setIsMarketplaceAdmin] = useState(false);
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
+
+  // Control Centre entry is only rendered for accounts whose Firebase token
+  // carries the marketplaceAdmin custom claim (never merely hidden by CSS).
+  useEffect(() => {
+    let active = true;
+    if (!currentUser) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset when signed out
+      setIsMarketplaceAdmin(false);
+      return undefined;
+    }
+    currentUser
+      .getIdTokenResult()
+      .then((result) => {
+        if (active) setIsMarketplaceAdmin(result?.claims?.marketplaceAdmin === true);
+      })
+      .catch(() => {
+        if (active) setIsMarketplaceAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser]);
 
   const openDrawer = () => { setDrawerOpen(true); document.body.style.overflow = 'hidden'; };
   const closeDrawer = () => { setDrawerOpen(false); document.body.style.overflow = ''; };
@@ -305,6 +328,16 @@ export default function Navbar() {
                       Send Feedback
                     </button>
 
+                    {isMarketplaceAdmin && (
+                      <Link
+                        to="/marketplace-admin/dashboard"
+                        className="flex items-center gap-3 px-4 py-2.5 text-xs font-heading font-bold uppercase tracking-wider text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+                      >
+                        <Settings size={16} />
+                        Control Centre
+                      </Link>
+                    )}
+
                     <div className="border-t border-white/10 mt-1 pt-1">
                       <button onClick={handleLogout} className="flex items-center gap-3 w-full px-4 py-2.5 text-sm transition-colors hover:bg-white/10"
                         style={{ color: '#C8102E' }}>
@@ -396,6 +429,9 @@ export default function Navbar() {
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: '#FFF100', color: '#111' }}>{unreadCount}</span>
               )}
             </button>
+            {isMarketplaceAdmin && (
+              <DrawerNavItem icon={<Settings size={18} />} label="Control Centre" href="/marketplace-admin/dashboard" />
+            )}
           </>
         )}
 

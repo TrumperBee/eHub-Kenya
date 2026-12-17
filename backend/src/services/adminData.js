@@ -1,0 +1,924 @@
+const { admin, adminDb } = require('./firebaseAdmin');
+const { canonicalStatus } = require('./orderStateMachine');
+const { platformFee } = require('../utils/payouts');
+
+/**
+ * SHARED ADMIN DATA SOURCE
+ * ------------------------
+ * Both the super admin console (/api/admin/*) and the marketplace admin
+ * Control Centre (/api/marketplace-admin/*) read Orders, Payouts, Sold
+ * Accounts and Overview from the functions in this module. Keeping one set of
+ * queries (Admin SDK, no client security-rule or orderBy-field surprises) and
+ * one set of status labels guarantees both dashboards show identical figures.
+ */
+
+const PLATFORM_FEE_DOC = 'settings/platformFee';
+
+// Canonical stored order status values. Legacy aliases (payment_confirmed,
+// in_transfer, payment_pending, pending, awaiting, verifying, awaiting_admin)
+// are normalised to these before being returned or filtered.
+const ORDER_STATUSES = [
+  'pending_payment',
+  'awaiting_seller_delivery',
+  'credentials_submitted',
+  'completed',
+  'disputed',
+  'payment_failed',
+  'refunded',
+  'expired',
+  'cancelled',
+];
+
+const ORDER_STATUS_LABELS = {
+  pending_payment: 'Pending Payment',
+  awaiting_seller_delivery: 'Awaiting Seller Delivery',
+  credentials_submitted: 'Account Details Submitted',
+  completed: 'Completed',
+  disputed: 'Disputed',
+  payment_failed: 'Payment Failed',
+  refunded: 'Refunded',
+  expired: 'Expired',
+  cancelled: 'Cancelled',
+};
+
+// Legacy status/filter names that may still arrive from old links or scripts.
+// Everything new uses the canonical values above.
+const LEGACY_STATUS_ALIASES = {
+  pending: 'pending_payment',
+  payment_pending: 'pending_payment',
+  awaiting: 'awaiting_seller_delivery',
+  verifying: 'awaiting_seller_delivery',
+  payment_confirmed: 'awaiting_seller_delivery',
+  in_transfer: 'credentials_submitted',
+  awaiting_admin: 'disputed',
+};
+
+function canonicalOrderStatus(status) {
+  if (!status) return '';
+  const value = String(status);
+  return canonicalStatus(LEGACY_STATUS_ALIASES[value] || value);
+}
+
+function statusLabel(status) {
+  if (!status) return 'Unknown';
+  if (ORDER_STATUS_LABELS[status]) return ORDER_STATUS_LABELS[status];
+  return String(status)
+    .split('_')
+    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word))
+    .join(' ');
+}
+
+function normalizeFilterStatus(status) {
+  if (!status || status === 'all') return null;
+  return canonicalOrderStatus(status);
+}
+
+/**
+ * Platform fee comes from settings/platformFee.feePercent (default 0). The
+ * super admin can edit that document in the Firebase Console. No dashboard
+ * hardcodes a percentage: all of them use this value.
+ */
+async function getPlatformFeePercent() {
+  try {
+    const ref = adminDb.doc(PLATFORM_FEE_DOC);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      // Seed the document on first read so it is editable in the Console.
+      await ref
+        .set({
+          feePercent: 0,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        })
+        .catch(() => {});
+      return 0;
+    }
+    const feePercent = Number(snap.data().feePercent);
+    return Number.isFinite(feePercent) && feePercent > 0 ? feePercent : 0;
+  } catch (err) {
+    console.error('Failed to read platform fee settings:', err.message);
+    return 0;
+  }
+}
+
+function calculateFee(amount, feePercent) {
+  return platformFee(amount, feePercent);
+}
+
+function timestampMs(value) {
+  if (!value) return 0;
+  if (typeof value.toDate === 'function') {
+    try {
+      const ms = value.toDate().getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    } catch {
+      return 0;
+    }
+  }
+  if (typeof value.toMillis === 'function') {
+    try {
+      const ms = value.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    } catch {
+      return 0;
+    }
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof value === 'object' && typeof value.seconds === 'number') {
+    return value.seconds * 1000;
+  }
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isoDateOrNull(value) {
+  if (!value) return null;
+  if (typeof value.toDate === 'function') {
+    try {
+      const date = value.toDate();
+      return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    } catch {
+      return null;
+    }
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function createdMsOf(record = {}) {
+  return (
+    timestampMs(record.createdAt) ||
+    timestampMs(record.paidAt) ||
+    timestampMs(record.updatedAt) ||
+    timestampMs(record.completedAt) ||
+    timestampMs(record.resolvedAt) ||
+    0
+  );
+}
+
+function completedMsOf(record = {}) {
+  return (
+    timestampMs(record.completedAt) ||
+    timestampMs(record.resolvedAt) ||
+    timestampMs(record.updatedAt) ||
+    timestampMs(record.paidAt) ||
+    timestampMs(record.createdAt) ||
+    0
+  );
+}
+
+async function getPendingSellerUids() {
+  const [applicationsSnap, usersSnap] = await Promise.all([
+    adminDb.collection('sellerApplications').where('status', '==', 'pending').get(),
+    adminDb.collection('users').where('sellerStatus', '==', 'pending').get(),
+  ]);
+  const uids = new Set();
+  applicationsSnap.docs.forEach((doc) => uids.add(doc.id));
+  usersSnap.docs.forEach((doc) => uids.add(doc.id));
+  return [...uids];
+}
+
+async function getSellerApplication(uid) {
+  try {
+    const snap = await adminDb.doc(`sellerApplications/${uid}`).get();
+    return snap.exists ? { id: snap.id, ...snap.data() } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadUserDirectory(uids) {
+  const profiles = new Map();
+  const contacts = new Map();
+  const unique = [...new Set(uids.filter(Boolean))];
+  await Promise.all(
+    unique.map(async (uid) => {
+      const [profileSnap, contactSnap] = await Promise.all([
+        adminDb.doc(`users/${uid}`).get().catch(() => null),
+        adminDb.doc(`users/${uid}/private/contact`).get().catch(() => null),
+      ]);
+      if (profileSnap?.exists) profiles.set(uid, profileSnap.data());
+      if (contactSnap?.exists) contacts.set(uid, contactSnap.data());
+    })
+  );
+  return { profiles, contacts };
+}
+
+function decorateOrder(docId, raw = {}, context = {}) {
+  const { feePercent = 0, profiles = new Map(), contacts = new Map() } = context;
+  const status = canonicalOrderStatus(raw.status) || raw.status || '';
+  const buyerProfile = profiles.get(raw.buyerId) || {};
+  const sellerProfile = profiles.get(raw.sellerId) || {};
+  const buyerContact = contacts.get(raw.buyerId) || {};
+  const sellerContact = contacts.get(raw.sellerId) || {};
+
+  const buyerUsername =
+    raw.buyerUsername ||
+    buyerProfile.username ||
+    buyerProfile.displayName ||
+    raw.buyerDisplayName ||
+    '';
+  const buyerDisplayName =
+    raw.buyerDisplayName ||
+    buyerProfile.displayName ||
+    buyerProfile.username ||
+    buyerContact.displayName ||
+    '';
+  const buyerName = buyerDisplayName || buyerUsername || '';
+  const buyerPhone =
+    raw.buyerPhone ||
+    buyerContact.phoneNumber ||
+    buyerContact.whatsappNumber ||
+    buyerProfile.phoneNumber ||
+    '';
+  const buyerEmail =
+    raw.buyerEmail || buyerContact.email || buyerProfile.email || '';
+
+  const sellerUsername =
+    raw.sellerUsername ||
+    sellerProfile.username ||
+    sellerProfile.displayName ||
+    raw.sellerDisplayName ||
+    '';
+  const sellerDisplayName =
+    raw.sellerDisplayName ||
+    sellerProfile.displayName ||
+    sellerProfile.username ||
+    sellerContact.displayName ||
+    '';
+  const sellerName = sellerDisplayName || sellerUsername || '';
+  const sellerPhone =
+    raw.sellerPhone ||
+    sellerContact.phoneNumber ||
+    sellerContact.whatsappNumber ||
+    sellerProfile.phoneNumber ||
+    sellerProfile.sellerPhone ||
+    '';
+  const sellerEmail =
+    raw.sellerEmail || sellerContact.email || sellerProfile.email || '';
+
+  const amount = Number(raw.amount) || 0;
+  const fee = calculateFee(amount, feePercent);
+  const sellerAmount = amount - fee;
+
+  return {
+    id: docId,
+    shortId: String(docId).slice(0, 8).toUpperCase(),
+    status,
+    statusLabel: statusLabel(status),
+    rawStatus: raw.status || '',
+    paymentStatus: raw.paymentStatus || '',
+    escrowStatus: raw.escrowStatus || '',
+    buyerId: raw.buyerId || '',
+    sellerId: raw.sellerId || '',
+    listingId: raw.listingId || '',
+    listingTitle: raw.listingTitle || '',
+    buyerUsername,
+    sellerUsername,
+    buyerDisplayName,
+    sellerDisplayName,
+    buyerName,
+    sellerName,
+    buyerPhone,
+    sellerPhone,
+    buyerEmail,
+    sellerEmail,
+    amount,
+    fee,
+    platformFee: fee,
+    sellerAmount,
+    payoutAmount: sellerAmount,
+    platformFeePercent: feePercent,
+    sellerPaid: raw.sellerPaid === true,
+    sellerPaidAt: isoDateOrNull(raw.sellerPaidAt),
+    sellerPaidBy: raw.sellerPaidBy || '',
+    disputed: status === 'disputed',
+    disputeStatus: raw.disputeStatus || '',
+    disputeReason: raw.disputeReason || '',
+    disputeDetails: raw.disputeDetails || '',
+    sellerTier: raw.sellerTier || sellerProfile.sellerTier || '',
+    credentials: raw.delivery
+      ? {
+          email: raw.delivery.accountEmail || '',
+          password: raw.delivery.accountPassword || '',
+        }
+      : null,
+    paymentReference: raw.paymentReference || '',
+    paymentProvider: raw.paymentProvider || 'zetupay',
+    paymentChannel: raw.paymentChannel || '',
+    paymentPhone: raw.paymentPhone || raw.phone || '',
+    paymentTransactionId:
+      raw.paymentTransactionId || raw.zetupayTransactionId || '',
+    zetupayReference: raw.zetupayReference || '',
+    zetupayTransactionId:
+      raw.zetupayTransactionId || raw.paymentTransactionId || '',
+    createdAt: isoDateOrNull(raw.createdAt),
+    paidAt: isoDateOrNull(raw.paidAt),
+    credentialsSubmittedAt: isoDateOrNull(raw.credentialsSubmittedAt),
+    completedAt: isoDateOrNull(raw.completedAt),
+    resolvedAt: isoDateOrNull(raw.resolvedAt),
+    updatedAt: isoDateOrNull(raw.updatedAt),
+    verificationStartedAt: isoDateOrNull(raw.verificationStartedAt),
+    verificationDeadline: isoDateOrNull(raw.verificationDeadline),
+    // Sort keys are stripped before returning from route responses.
+    _createdMs: createdMsOf(raw),
+    _completedMs: completedMsOf(raw),
+    _updatedMs:
+      timestampMs(raw.updatedAt) ||
+      timestampMs(raw.createdAt) ||
+      timestampMs(raw.completedAt) ||
+      timestampMs(raw.paidAt) ||
+      0,
+  };
+}
+
+function stripInternal(order) {
+  const { _createdMs, _completedMs, _updatedMs, ...publicOrder } = order;
+  return publicOrder;
+}
+
+/**
+ * Loads every order with buyer/seller display data, the platform fee from
+ * settings/platformFee, and the canonical status. Both dashboards share this
+ * loader, so an order cannot appear in one and be hidden from the other
+ * (client-side orderBy('createdAt') used to drop legacy documents that did
+ * not carry the field).
+ */
+async function loadAllOrders() {
+  const [ordersSnap, feePercent] = await Promise.all([
+    adminDb.collection('orders').get(),
+    getPlatformFeePercent(),
+  ]);
+
+  const uids = [];
+  ordersSnap.docs.forEach((doc) => {
+    const data = doc.data() || {};
+    if (data.buyerId) uids.push(data.buyerId);
+    if (data.sellerId) uids.push(data.sellerId);
+  });
+  const { profiles, contacts } = await loadUserDirectory(uids);
+  const context = { feePercent, profiles, contacts };
+
+  const orders = ordersSnap.docs.map((doc) => decorateOrder(doc.id, doc.data() || {}, context));
+  orders.sort((a, b) => b._createdMs - a._createdMs);
+  return { orders, feePercent };
+}
+
+function buildStatusCounts(orders = []) {
+  const counts = {};
+  ORDER_STATUSES.forEach((status) => {
+    counts[status] = 0;
+  });
+  orders.forEach((order) => {
+    counts[order.status] = (counts[order.status] || 0) + 1;
+  });
+  return counts;
+}
+
+/**
+ * GET orders (shared by /api/admin/orders and /api/marketplace-admin/orders
+ * and /dashboard/orders).
+ *
+ * filters: { status?, search?, limit? }
+ */
+async function getOrders(filters = {}) {
+  const { orders, feePercent } = await loadAllOrders();
+  const statusCounts = buildStatusCounts(orders);
+
+  const requestedStatus = normalizeFilterStatus(filters.status);
+  const search = String(filters.search || '').trim().toLowerCase();
+
+  let result = orders;
+  if (requestedStatus) {
+    result = result.filter((order) => order.status === requestedStatus);
+  }
+  if (search) {
+    result = result.filter((order) => {
+      const haystack = [
+        order.id,
+        order.shortId,
+        order.listingTitle,
+        order.buyerName,
+        order.buyerUsername,
+        order.buyerEmail,
+        order.sellerName,
+        order.sellerUsername,
+        order.sellerEmail,
+        order.paymentReference,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(search);
+    });
+  }
+  const parsedLimit = Number.parseInt(filters.limit, 10);
+  if (Number.isFinite(parsedLimit) && parsedLimit > 0) {
+    result = result.slice(0, parsedLimit);
+  }
+
+  return {
+    success: true,
+    orders: result.map(stripInternal),
+    total: result.length,
+    allOrders: orders.length,
+    statusCounts: { all: orders.length, ...statusCounts },
+    statusOptions: ORDER_STATUSES.map((status) => ({
+      value: status,
+      label: statusLabel(status),
+      count: statusCounts[status] || 0,
+    })),
+    platformFeePercent: feePercent,
+  };
+}
+
+function buildPayouts(orders = []) {
+  return orders
+    .filter((order) => order.status === 'completed' && order.sellerPaid !== true)
+    .sort((a, b) => a._completedMs - b._completedMs)
+    .map((order) => ({
+      id: order.id,
+      shortId: order.shortId,
+      orderId: order.id,
+      listingTitle: order.listingTitle || 'Listing',
+      amount: order.amount,
+      fee: order.fee,
+      platformFee: order.fee,
+      payoutAmount: order.payoutAmount,
+      platformFeePercent: order.platformFeePercent,
+      sellerId: order.sellerId,
+      sellerDisplayName: order.sellerDisplayName,
+      sellerName: order.sellerDisplayName || order.sellerUsername || '',
+      sellerUsername: order.sellerUsername,
+      sellerPhone: order.sellerPhone,
+      sellerEmail: order.sellerEmail,
+      mpesaPhone: order.sellerPhone,
+      mpesaName: order.sellerDisplayName,
+      buyerId: order.buyerId,
+      buyerUsername: order.buyerUsername,
+      buyerName: order.buyerName,
+      buyerDisplayName: order.buyerDisplayName,
+      orderStatus: order.status,
+      orderStatusLabel: order.statusLabel,
+      status: 'pending',
+      statusLabel: 'Pending',
+      payoutStatus: 'pending',
+      sellerPaid: false,
+      requestedAt: order.completedAt || order.createdAt,
+      completedAt: order.completedAt,
+      resolvedAt: order.resolvedAt,
+      updatedAt: order.updatedAt,
+      createdAt: order.createdAt,
+      paymentReference: order.paymentReference,
+    }));
+}
+
+async function getPayouts() {
+  const { orders, feePercent } = await loadAllOrders();
+  const payouts = buildPayouts(orders);
+  const totalPending = payouts.reduce((sum, payout) => sum + payout.payoutAmount, 0);
+  const totalFees = payouts.reduce((sum, payout) => sum + payout.platformFee, 0);
+  return {
+    success: true,
+    payouts,
+    totalPending,
+    totalFees,
+    count: payouts.length,
+    platformFeePercent: feePercent,
+    statusLabel: statusLabel('completed'),
+  };
+}
+
+/**
+ * Sold accounts = listings that reached status 'sold', enriched with the
+ * seller profile and the completed order that sold them. Shared by both
+ * dashboards so the sold-account figures and labels match.
+ */
+async function getSoldAccounts() {
+  const [listingsSnap, ordersSnap, feePercent] = await Promise.all([
+    adminDb.collection('listings').where('status', '==', 'sold').get(),
+    adminDb.collection('orders').get(),
+    getPlatformFeePercent(),
+  ]);
+
+  const completedOrdersByListing = new Map();
+  ordersSnap.docs.forEach((doc) => {
+    const raw = doc.data() || {};
+    if (canonicalOrderStatus(raw.status) !== 'completed') return;
+    if (!raw.listingId) return;
+    const ms = completedMsOf(raw);
+    const existing = completedOrdersByListing.get(raw.listingId);
+    if (!existing || ms > existing.ms) {
+      completedOrdersByListing.set(raw.listingId, { ms, id: doc.id, raw });
+    }
+  });
+
+  const sellersSnap = await adminDb.collection('users').get();
+  const profiles = new Map();
+  sellersSnap.docs.forEach((doc) => profiles.set(doc.id, doc.data() || {}));
+
+  const accounts = listingsSnap.docs.map((doc) => {
+    const raw = doc.data() || {};
+    const seller = profiles.get(raw.sellerId) || {};
+    const orderEntry = completedOrdersByListing.get(doc.id) || null;
+    const orderRaw = orderEntry?.raw || {};
+    const price = Number(raw.price) || 0;
+    const saleAmount = Number(orderRaw.amount) || price;
+    const fee = calculateFee(saleAmount, feePercent);
+    return {
+      id: doc.id,
+      listingId: doc.id,
+      orderId: orderEntry?.id || '',
+      shortId: orderEntry ? String(orderEntry.id).slice(0, 8).toUpperCase() : '',
+      title: raw.title || '',
+      sellerId: raw.sellerId || '',
+      sellerName:
+        raw.sellerName ||
+        raw.sellerDisplayName ||
+        seller.displayName ||
+        seller.username ||
+        '',
+      sellerUsername: raw.sellerUsername || seller.username || '',
+      tier: raw.tier || '',
+      platform: raw.platform || '',
+      price,
+      saleAmount,
+      fee,
+      platformFee: fee,
+      platformFeePercent: feePercent,
+      buyerId: orderRaw.buyerId || raw.soldTo || '',
+      buyerName: orderRaw.buyerDisplayName || orderRaw.buyerUsername || '',
+      status: 'sold',
+      statusLabel: statusLabel('sold') || 'Sold',
+      soldAt:
+        isoDateOrNull(raw.soldAt) ||
+        isoDateOrNull(orderRaw.completedAt) ||
+        isoDateOrNull(orderRaw.resolvedAt) ||
+        null,
+      completedAt: isoDateOrNull(orderRaw.completedAt),
+      createdAt: isoDateOrNull(raw.createdAt),
+    };
+  });
+
+  accounts.sort((a, b) => timestampMs(b.soldAt) - timestampMs(a.soldAt));
+
+  return {
+    success: true,
+    accounts,
+    count: accounts.length,
+    totalValue: accounts.reduce((sum, account) => sum + account.saleAmount, 0),
+    platformFeePercent: feePercent,
+  };
+}
+
+function relativeTime(date) {
+  const diff = Date.now() - new Date(date).getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function buildOverviewAnalytics({
+  orders,
+  usersSnap,
+  now,
+  startOfWindowMs,
+  platformFeePercent,
+}) {
+  const CHART_DAYS = 30;
+  const dayKey = (date) => {
+    const d = date instanceof Date ? date : new Date(date);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+  };
+  const dayLabel = (date) =>
+    date.toLocaleDateString('en-KE', { day: '2-digit', month: 'short' });
+
+  const nowMs = now.getTime();
+  const revenueSeries = [];
+  const registrationSeries = [];
+  const revenueBuckets = new Map();
+  const registrationBuckets = new Map();
+
+  for (let i = CHART_DAYS - 1; i >= 0; i--) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const key = dayKey(day);
+    const label = dayLabel(day);
+    const revenueBucket = { date: key, label, value: 0 };
+    revenueSeries.push(revenueBucket);
+    revenueBuckets.set(key, revenueBucket);
+    const registrationBucket = { date: key, label, value: 0 };
+    registrationSeries.push(registrationBucket);
+    registrationBuckets.set(key, registrationBucket);
+  }
+
+  orders.forEach((order) => {
+    if (order.status !== 'completed') return;
+    const completedMs = order._completedMs;
+    if (!completedMs || completedMs < startOfWindowMs || completedMs > nowMs) return;
+    const bucket = revenueBuckets.get(dayKey(new Date(completedMs)));
+    if (bucket) bucket.value += order.amount;
+  });
+
+  usersSnap.docs.forEach((doc) => {
+    const data = doc.data() || {};
+    const registeredMs = timestampMs(data.createdAt);
+    if (!registeredMs || registeredMs < startOfWindowMs || registeredMs > nowMs) return;
+    const bucket = registrationBuckets.get(dayKey(new Date(registeredMs)));
+    if (bucket) bucket.value += 1;
+  });
+
+  const statusCounts = buildStatusCounts(orders);
+  const statusBreakdown = ORDER_STATUSES.map((status) => ({
+    status,
+    label: statusLabel(status),
+    count: statusCounts[status] || 0,
+  }));
+
+  const sellerSales = new Map();
+  orders.forEach((order) => {
+    if (order.status !== 'completed') return;
+    const name =
+      order.sellerUsername ||
+      order.sellerDisplayName ||
+      order.sellerName ||
+      order.sellerId ||
+      'Unknown seller';
+    const key = order.sellerId || name;
+    const entry = sellerSales.get(key) || { name, orders: 0, revenue: 0 };
+    if (!entry.name || entry.name === 'Unknown seller') entry.name = name;
+    entry.orders += 1;
+    entry.revenue += order.amount;
+    sellerSales.set(key, entry);
+  });
+  const topSellers = Array.from(sellerSales.values())
+    .sort((a, b) => b.orders - a.orders || b.revenue - a.revenue)
+    .slice(0, 5);
+
+  return {
+    analytics: {
+      days: CHART_DAYS,
+      revenueSeries,
+      registrationSeries,
+      statusBreakdown,
+      topSellers,
+    },
+    statusCounts,
+  };
+}
+
+async function buildOverviewActivity(orders, pendingSellerUids) {
+  const activity = [];
+  const recentOrders = orders
+    .slice()
+    .sort((a, b) => b._updatedMs - a._updatedMs)
+    .slice(0, 15);
+
+  recentOrders.forEach((order) => {
+    const time = order.updatedAt || order.createdAt || new Date().toISOString();
+    const shortId = order.shortId;
+    let event = null;
+    if (order.status === 'disputed') {
+      event = { type: 'dispute', message: `Dispute raised on Order #${shortId}`, time, icon: 'alert' };
+    } else if (order.status === 'completed') {
+      event = { type: 'completed', message: `Order #${shortId} completed`, time, icon: 'check' };
+    } else if (order.status === 'awaiting_seller_delivery' && order.paymentStatus === 'paid') {
+      event = {
+        type: 'paid',
+        message: `Order #${shortId} paid — KES ${order.amount.toLocaleString('en-KE')}`,
+        time,
+        icon: 'payment',
+      };
+    } else if (order.status === 'credentials_submitted') {
+      event = {
+        type: 'credentials',
+        message: `@${order.sellerUsername || 'seller'} submitted credentials for Order #${shortId}`,
+        time,
+        icon: 'credentials',
+      };
+    } else if (order.status === 'pending_payment') {
+      event = { type: 'created', message: `Order #${shortId} created`, time, icon: 'create' };
+    }
+    if (event) activity.push(event);
+  });
+
+  for (const uid of pendingSellerUids.slice(0, 10)) {
+    const [userSnap, application] = await Promise.all([
+      adminDb.doc(`users/${uid}`).get(),
+      getSellerApplication(uid),
+    ]);
+    const userData = userSnap.exists ? userSnap.data() : {};
+    const time =
+      isoDateOrNull(application?.submittedAt) ||
+      isoDateOrNull(userData.createdAt) ||
+      new Date().toISOString();
+    activity.push({
+      type: 'seller_application',
+      message: `New seller application from @${
+        userData.username ||
+        userData.displayName ||
+        application?.desiredSellerName ||
+        application?.displayName ||
+        'unknown'
+      }`,
+      time,
+      icon: 'user-plus',
+    });
+  }
+
+  activity.sort((a, b) => new Date(b.time) - new Date(a.time));
+  return activity.slice(0, 15).map((item) => ({
+    type: item.type,
+    message: item.message,
+    icon: item.icon,
+    time: item.time,
+    relativeTime: relativeTime(item.time),
+  }));
+}
+
+/**
+ * Overview stats shared by both dashboards. Every figure is derived from the
+ * same orders/payouts/settings data as getOrders() and getPayouts().
+ */
+async function getOverviewStats() {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
+  const endOfYesterday = new Date(startOfToday.getTime() - 1);
+  const startOfWindowMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 29
+  ).getTime();
+
+  const [{ orders, feePercent }, listingsSnap, usersSnap, pendingSellerUids] =
+    await Promise.all([
+      loadAllOrders(),
+      adminDb.collection('listings').get(),
+      adminDb.collection('users').get(),
+      getPendingSellerUids(),
+    ]);
+
+  const completedOrders = orders.filter((order) => order.status === 'completed');
+  const totalRevenue = completedOrders.reduce((sum, order) => sum + order.amount, 0);
+  const platformFeesEarned = completedOrders.reduce((sum, order) => sum + order.fee, 0);
+
+  let revenueToday = 0;
+  let revenueYesterday = 0;
+  let platformFeesToday = 0;
+  let platformFeesYesterday = 0;
+  completedOrders.forEach((order) => {
+    const createdAt = order._createdMs;
+    if (createdAt >= startOfToday.getTime()) {
+      revenueToday += order.amount;
+      platformFeesToday += order.fee;
+    } else if (
+      createdAt >= startOfYesterday.getTime() &&
+      createdAt <= endOfYesterday.getTime()
+    ) {
+      revenueYesterday += order.amount;
+      platformFeesYesterday += order.fee;
+    }
+  });
+
+  let ordersCompletedToday = 0;
+  let ordersCompletedYesterday = 0;
+  completedOrders.forEach((order) => {
+    const completedAt = order._completedMs;
+    if (completedAt >= startOfToday.getTime()) {
+      ordersCompletedToday += 1;
+    } else if (
+      completedAt >= startOfYesterday.getTime() &&
+      completedAt <= endOfYesterday.getTime()
+    ) {
+      ordersCompletedYesterday += 1;
+    }
+  });
+
+  const ordersToday = orders.filter(
+    (order) => order._createdMs >= startOfToday.getTime()
+  ).length;
+
+  const revenueTrend =
+    revenueYesterday > 0
+      ? Math.round(((revenueToday - revenueYesterday) / revenueYesterday) * 100)
+      : revenueToday > 0
+        ? 100
+        : 0;
+  const feesTrend =
+    platformFeesYesterday > 0
+      ? Math.round(
+          ((platformFeesToday - platformFeesYesterday) / platformFeesYesterday) * 100
+        )
+      : platformFeesToday > 0
+        ? 100
+        : 0;
+  const ordersTrend =
+    ordersCompletedYesterday > 0
+      ? Math.round(
+          ((ordersCompletedToday - ordersCompletedYesterday) / ordersCompletedYesterday) * 100
+        )
+      : ordersCompletedToday > 0
+        ? 100
+        : 0;
+
+  const pendingPayouts = buildPayouts(orders);
+  const pendingPayoutsValue = pendingPayouts.reduce(
+    (sum, payout) => sum + payout.payoutAmount,
+    0
+  );
+  const pendingPayoutsFees = pendingPayouts.reduce(
+    (sum, payout) => sum + payout.platformFee,
+    0
+  );
+
+  const activeListings = listingsSnap.docs.filter(
+    (doc) => (doc.data() || {}).status === 'active'
+  ).length;
+  const soldListings = listingsSnap.docs.filter(
+    (doc) => (doc.data() || {}).status === 'sold'
+  );
+  const suspendedSellers = usersSnap.docs.filter(
+    (doc) => (doc.data() || {}).suspended === true
+  ).length;
+
+  const { analytics, statusCounts } = buildOverviewAnalytics({
+    orders,
+    usersSnap,
+    now,
+    startOfWindowMs,
+    platformFeePercent: feePercent,
+  });
+  const activity = await buildOverviewActivity(orders, pendingSellerUids);
+
+  const kpis = {
+    totalRevenue,
+    revenueTrend,
+    platformFeesEarned,
+    feesTrend,
+    ordersToday,
+    ordersTrend,
+    pendingApprovals: pendingSellerUids.length,
+    approvalsTrend: 0,
+    completedOrdersCount: completedOrders.length,
+    totalOrders: orders.length,
+    pendingPayoutsCount: pendingPayouts.length,
+    pendingPayoutsValue,
+  };
+
+  return {
+    success: true,
+    platformFeePercent: feePercent,
+    kpis,
+    // Same aliases the old marketplace /overview endpoint exposed.
+    stats: {
+      activeListings,
+      pendingApprovals: pendingSellerUids.length,
+      ordersToday,
+      revenueToday,
+    },
+    ordersSummary: {
+      total: orders.length,
+      byStatus: statusCounts,
+      completedCount: completedOrders.length,
+    },
+    payouts: {
+      count: pendingPayouts.length,
+      totalPending: pendingPayoutsValue,
+      totalFees: pendingPayoutsFees,
+    },
+    activity,
+    analytics,
+    platformHealth: {
+      activeListings,
+      totalUsers: usersSnap.size,
+      suspendedSellers,
+      soldAccounts: soldListings.length,
+    },
+  };
+}
+
+module.exports = {
+  ORDER_STATUSES,
+  ORDER_STATUS_LABELS,
+  canonicalOrderStatus,
+  statusLabel,
+  timestampMs,
+  getPlatformFeePercent,
+  calculateFee,
+  getPendingSellerUids,
+  getSellerApplication,
+  getOrders,
+  getPayouts,
+  getSoldAccounts,
+  getOverviewStats,
+};

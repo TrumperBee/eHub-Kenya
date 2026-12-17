@@ -204,7 +204,7 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
           </div>
         </section>
 
-        {(status === 'disputed' || status === 'awaiting_admin') && (
+        {status === 'disputed' && (
           <section
             className="rounded-xl p-4"
             style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)' }}

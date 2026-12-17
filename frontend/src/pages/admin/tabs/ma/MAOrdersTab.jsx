@@ -13,14 +13,15 @@ import {
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All' },
-  { value: 'pending_payment', label: 'Pending payment' },
-  { value: 'awaiting_seller_delivery', label: 'Awaiting delivery' },
-  { value: 'credentials_submitted', label: 'Credentials submitted' },
+  { value: 'pending_payment', label: 'Pending Payment' },
+  { value: 'awaiting_seller_delivery', label: 'Awaiting Seller Delivery' },
+  { value: 'credentials_submitted', label: 'Account Details Submitted' },
   { value: 'disputed', label: 'Disputed' },
   { value: 'completed', label: 'Completed' },
-  { value: 'payment_failed', label: 'Payment failed' },
+  { value: 'payment_failed', label: 'Payment Failed' },
   { value: 'expired', label: 'Expired' },
   { value: 'refunded', label: 'Refunded' },
+  { value: 'cancelled', label: 'Cancelled' },
 ];
 
 const FIVE_HOURS = 5 * 60 * 60 * 1000;

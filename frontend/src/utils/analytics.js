@@ -32,6 +32,7 @@ export const STATUS_COLORS = {
   payment_failed: '#6B7280',
   refunded: '#9CA3AF',
   cancelled: '#4B5563',
+  expired: '#F87171',
 };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -175,11 +176,12 @@ export function buildTopSellers(orders = [], limit = 5) {
     .slice(0, limit);
 }
 
-/** Total platform fees on completed orders, using the shared fee rate. */
-export function totalPlatformFees(orders = []) {
+/** Total platform fees on completed orders, using the live fee percentage. */
+export function totalPlatformFees(orders = [], feePercent = 0) {
   return orders.reduce((sum, order) => {
     if (canonicalStatus(order?.status) !== 'completed') return sum;
-    return sum + platformFee(order.amount);
+    const recorded = Number(order?.platformFee ?? order?.fee);
+    return sum + (Number.isFinite(recorded) ? recorded : platformFee(order.amount, feePercent));
   }, 0);
 }
 
@@ -199,7 +201,7 @@ const csvCell = (value) => {
  * CSV of every completed order: date, orderId, buyerId, sellerId, amount,
  * platformFee, status. Newest first, platformFee from the shared payout util.
  */
-export function buildCompletedOrdersCsv(orders = []) {
+export function buildCompletedOrdersCsv(orders = [], feePercent = 0) {
   const header = ['date', 'orderId', 'buyerId', 'sellerId', 'amount', 'platformFee', 'status'];
 
   const rows = orders
@@ -207,13 +209,14 @@ export function buildCompletedOrdersCsv(orders = []) {
     .sort((a, b) => completedAtMs(b) - completedAtMs(a))
     .map((order) => {
       const ms = completedAtMs(order);
+      const recorded = Number(order.platformFee ?? order.fee);
       return [
         ms ? new Date(ms).toISOString() : '',
         order.id || '',
         order.buyerId || '',
         order.sellerId || '',
         Number(order.amount) || 0,
-        platformFee(order.amount),
+        Number.isFinite(recorded) ? recorded : platformFee(order.amount, feePercent),
         'completed',
       ];
     });

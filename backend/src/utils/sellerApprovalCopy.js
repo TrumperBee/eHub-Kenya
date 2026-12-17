@@ -1,8 +1,6 @@
 // Copy for the seller-approval welcome email, kept free of Firebase/Resend
 // imports so it can be verified in tests without booting any infrastructure.
 
-const { PLATFORM_FEE_RATE } = require('./payouts');
-
 const WELCOME_SUBJECT = "🎉 You're approved as an eHub Market Seller!";
 
 const CONGRATULATIONS =
@@ -30,11 +28,15 @@ const FIRST_PAYOUT_COPY =
 
 const WHATSAPP_URL = 'https://wa.me/254713079528';
 
-// Public fee copy follows the live payout rate so it can never claim a fee the
-// marketplace is not currently charging (or go stale when the rate changes).
-const feeRule = () => (PLATFORM_FEE_RATE > 0
-  ? `Platform fee is ${Math.round(PLATFORM_FEE_RATE * 100)}% deducted from your payout.`
-  : 'There is no platform fee right now — you receive the full sale amount.');
+// Public fee copy follows the live settings/platformFee.feePercent value so it
+// can never claim a fee the marketplace is not currently charging (or go stale
+// when the super admin changes the rate).
+const feeRule = (feePercent = 0) => {
+  const percent = Number(feePercent);
+  return Number.isFinite(percent) && percent > 0
+    ? `Platform fee is ${percent}% deducted from your payout.`
+    : 'There is no platform fee right now — you receive the full sale amount.';
+};
 
 module.exports = {
   WELCOME_SUBJECT,

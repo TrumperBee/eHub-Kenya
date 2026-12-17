@@ -14,7 +14,7 @@ const {
   WHATSAPP_URL,
   feeRule,
 } = require('../src/utils/sellerApprovalCopy');
-const { PLATFORM_FEE_RATE } = require('../src/utils/payouts');
+const { platformFee, sellerPayout } = require('../src/utils/payouts');
 
 function makeDeps() {
   const calls = [];
@@ -98,11 +98,14 @@ test('welcome copy has the requested subject, sections and seller rules', () => 
   assert.equal(WHATSAPP_URL, 'https://wa.me/254713079528');
 });
 
-test('fee copy follows the live payout rate instead of a stale hard-coded fee', () => {
-  assert.equal(PLATFORM_FEE_RATE, 0, 'the fee holiday must stay in sync with this copy');
-  assert.match(feeRule(), /no platform fee/i);
+test('fee copy follows the supplied platform fee percentage instead of a hardcoded rate', () => {
+  assert.match(feeRule(0), /no platform fee/i);
+  assert.match(feeRule(5), /5% deducted from your payout/);
+  assert.equal(platformFee(2000, 5), 100);
+  assert.equal(sellerPayout(2000, 5), 1900);
+  assert.equal(platformFee(2000, 0), 0);
 
-  const allCopy = `${WELCOME_SUBJECT} ${CONGRATULATIONS} ${SELLER_RULES.join(' ')} ${feeRule()}`;
-  assert.doesNotMatch(allCopy, /5%/);
-  assert.doesNotMatch(allCopy, /Paystack/i);
+  const holidayCopy = `${WELCOME_SUBJECT} ${CONGRATULATIONS} ${SELLER_RULES.join(' ')} ${feeRule(0)}`;
+  assert.doesNotMatch(holidayCopy, /5%/);
+  assert.doesNotMatch(holidayCopy, /Paystack/i);
 });

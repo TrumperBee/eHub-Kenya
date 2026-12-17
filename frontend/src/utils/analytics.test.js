@@ -152,28 +152,44 @@ test('top sellers falls back to a short id when no display name exists', () => {
   assert.equal(seller.name, 'Seller abcdef');
 });
 
-test('fees and completed value use the shared payout helper', () => {
+test('fees and completed value use the supplied platform fee percentage', () => {
   const orders = [
     { status: 'completed', amount: 2000 },
     { status: 'completed', amount: 500 },
     { status: 'pending_payment', amount: 9000 },
   ];
   assert.equal(totalCompletedValue(orders), 2500);
-  assert.equal(totalPlatformFees(orders), platformFee(2000) + platformFee(500));
+  assert.equal(totalPlatformFees(orders, 5), platformFee(2000, 5) + platformFee(500, 5));
+  assert.equal(totalPlatformFees(orders, 0), 0);
+  assert.equal(
+    totalPlatformFees(
+      [
+        { status: 'completed', amount: 2000, platformFee: 120 },
+        { status: 'completed', amount: 500, fee: 30 },
+      ],
+      5
+    ),
+    150
+  );
 });
 
 test('CSV includes only completed orders, newest first, with a header', () => {
-  const csv = buildCompletedOrdersCsv([
-    { id: 'old', status: 'completed', amount: 100, buyerId: 'b1', sellerId: 's1', completedAt: AT_10AM('2026-03-01') },
-    { id: 'skip', status: 'disputed', amount: 300, buyerId: 'b2', sellerId: 's2', createdAt: AT_10AM('2026-03-05') },
-    { id: 'new', status: 'completed', amount: 200, buyerId: 'b3', sellerId: 's3', completedAt: AT_10AM('2026-03-20') },
-  ]);
+  const csv = buildCompletedOrdersCsv(
+    [
+      { id: 'old', status: 'completed', amount: 100, buyerId: 'b1', sellerId: 's1', completedAt: AT_10AM('2026-03-01') },
+      { id: 'skip', status: 'disputed', amount: 300, buyerId: 'b2', sellerId: 's2', createdAt: AT_10AM('2026-03-05') },
+      { id: 'new', status: 'completed', amount: 200, buyerId: 'b3', sellerId: 's3', completedAt: AT_10AM('2026-03-20') },
+    ],
+    5
+  );
 
   const lines = csv.split('\r\n');
   assert.equal(lines[0], 'date,orderId,buyerId,sellerId,amount,platformFee,status');
   assert.equal(lines.length, 3);
   assert.ok(lines[1].includes('new'));
+  assert.ok(lines[1].includes(',200,10,completed'));
   assert.ok(lines[2].includes('old'));
+  assert.ok(lines[2].includes(',100,5,completed'));
   assert.ok(!csv.includes('skip'));
   assert.ok(lines[1].endsWith(',completed'));
 });

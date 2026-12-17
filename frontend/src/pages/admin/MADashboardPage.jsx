@@ -27,6 +27,7 @@ import DeclineSellerModal from './modals/ma/MADeclineSellerModal';
 import SuspendSellerModal from './modals/ma/MASuspendSellerModal';
 import MarkPaidModal from './modals/ma/MAMarkPaidModal';
 import toast from 'react-hot-toast';
+import NoIndexMeta from '../../components/common/NoIndexMeta';
 
 const DASHBOARD_ROOT = '/marketplace-admin/dashboard';
 const TAB_IDS = ['overview', 'sellers', 'orders', 'payouts', 'listings'];
@@ -301,6 +302,7 @@ export default function MADashboardPage() {
 
   return (
     <div key={activeTab} className="ma-fade">
+      <NoIndexMeta />
       {activeTab === 'overview' && (
         <OverviewTab
           data={overviewData}

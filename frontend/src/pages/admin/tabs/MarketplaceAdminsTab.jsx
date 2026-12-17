@@ -248,7 +248,7 @@ export default function MarketplaceAdminsTab() {
               setDropdownOpen(true);
             }}
             onFocus={() => setDropdownOpen(true)}
-            placeholder="Search by username or email"
+            placeholder="Search by email or username"
             autoComplete="off"
             className="input-field pl-10"
           />
@@ -288,6 +288,12 @@ export default function MarketplaceAdminsTab() {
                           {user.email || 'No email on file'}
                         </span>
                       </span>
+                      <span
+                        className="shrink-0 text-[10px] font-heading font-bold uppercase tracking-wide"
+                        style={{ color: '#003BFF' }}
+                      >
+                        Make Marketplace Admin
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -297,7 +303,7 @@ export default function MarketplaceAdminsTab() {
         </div>
 
         <p className="text-xs text-konami-text-muted mt-2">
-          Matches display name, username or email. Users who are already admins are hidden.
+          Search a registered eHub Market user by email or username. Users who are already admins are hidden.
         </p>
       </div>
 
@@ -411,8 +417,9 @@ export default function MarketplaceAdminsTab() {
             </div>
 
             <p className="text-sm text-konami-text leading-relaxed">
-              Assign marketplace admin role to <strong>{displayNameOf(selectedUser)}</strong>{selectedUser.email ? ` (${selectedUser.email})` : ''}? They
-              will gain access to the Marketplace Control Centre after their next login.
+              Make <strong>{displayNameOf(selectedUser)}</strong>{selectedUser.email ? ` (${selectedUser.email})` : ''}{' '}
+              a Marketplace Admin? They will sign in to the Control Centre with their own eHub Market
+              account and password. You will never see or set their password.
             </p>
 
             <div className="flex gap-3 pt-2">
@@ -431,7 +438,7 @@ export default function MarketplaceAdminsTab() {
                 className="flex-1 py-2.5 rounded-xl text-sm font-heading font-bold uppercase tracking-wide text-white disabled:opacity-60"
                 style={{ background: '#003BFF' }}
               >
-                {assigning ? 'Assigning...' : 'Confirm'}
+                {assigning ? 'Assigning...' : 'Make Marketplace Admin'}
               </button>
             </div>
           </div>

@@ -473,12 +473,12 @@ export function WhatsAppButton({ phone, message, label = 'Chat on WhatsApp', cla
 }
 
 const STATUS_META = {
-  pending_payment: { label: 'Pending payment', color: '#FACC15', bg: 'rgba(250,204,21,0.12)', border: 'rgba(250,204,21,0.32)' },
-  awaiting_seller_delivery: { label: 'Awaiting delivery', color: '#60A5FA', bg: 'rgba(96,165,250,0.13)', border: 'rgba(96,165,250,0.32)' },
-  credentials_submitted: { label: 'Credentials submitted', color: '#C4B5FD', bg: 'rgba(167,139,250,0.14)', border: 'rgba(167,139,250,0.32)' },
+  pending_payment: { label: 'Pending Payment', color: '#FACC15', bg: 'rgba(250,204,21,0.12)', border: 'rgba(250,204,21,0.32)' },
+  awaiting_seller_delivery: { label: 'Awaiting Seller Delivery', color: '#60A5FA', bg: 'rgba(96,165,250,0.13)', border: 'rgba(96,165,250,0.32)' },
+  credentials_submitted: { label: 'Account Details Submitted', color: '#C4B5FD', bg: 'rgba(167,139,250,0.14)', border: 'rgba(167,139,250,0.32)' },
   disputed: { label: 'Disputed', color: '#FB923C', bg: 'rgba(249,115,22,0.14)', border: 'rgba(249,115,22,0.34)' },
   completed: { label: 'Completed', color: '#4ADE80', bg: 'rgba(22,163,74,0.15)', border: 'rgba(22,163,74,0.34)' },
-  payment_failed: { label: 'Payment failed', color: '#F87171', bg: 'rgba(220,38,38,0.14)', border: 'rgba(220,38,38,0.34)' },
+  payment_failed: { label: 'Payment Failed', color: '#F87171', bg: 'rgba(220,38,38,0.14)', border: 'rgba(220,38,38,0.34)' },
   expired: { label: 'Expired', color: '#F87171', bg: 'rgba(220,38,38,0.14)', border: 'rgba(220,38,38,0.34)' },
   refunded: { label: 'Refunded', color: 'rgba(255,255,255,0.65)', bg: 'rgba(255,255,255,0.07)', border: 'rgba(255,255,255,0.16)' },
   cancelled: { label: 'Cancelled', color: 'rgba(255,255,255,0.65)', bg: 'rgba(255,255,255,0.07)', border: 'rgba(255,255,255,0.16)' },

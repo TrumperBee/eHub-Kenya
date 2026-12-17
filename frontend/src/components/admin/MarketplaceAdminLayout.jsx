@@ -138,8 +138,8 @@ export default function MarketplaceAdminLayout() {
     if (admin) fetchNotifications();
   }, [admin]);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/marketplace-admin');
   };
 

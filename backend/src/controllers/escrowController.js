@@ -12,6 +12,7 @@ const {
 } = require('../services/emailService');
 const { sendPushToUser } = require('../services/pushService');
 const { sellerPayout } = require('../utils/payouts');
+const { getPlatformFeePercent } = require('../services/adminData');
 const { sellerCompletedSalePatch } = require('../services/sellerSalesCount');
 
 const {
@@ -142,11 +143,12 @@ async function release(req, res) {
     // Admin must pay the seller manually — alert the operator.
     await sendAdminPayoutRequiredEmail(emailOrder);
 
-    // Seller's phone alerts even with the tab closed. Payout split matches
-    // frontend/src/utils/payouts.js (currently a zero-fee holiday).
+    // Seller's phone alerts even with the tab closed. Payout split comes from
+    // the live settings/platformFee.feePercent setting (same as both dashboards).
+    const feePercent = await getPlatformFeePercent();
     await sendPushToUser(order.sellerId, {
       title: 'Payment Released',
-      body: `KES ${sellerPayout(order.amount).toLocaleString('en-KE')} will be sent to you shortly`,
+      body: `KES ${sellerPayout(order.amount, feePercent).toLocaleString('en-KE')} will be sent to you shortly`,
       url: '/transfer-room',
     });
 

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
 import {
   Bar,
   BarChart,
@@ -16,10 +15,8 @@ import {
 import toast from 'react-hot-toast';
 import html2canvas from 'html2canvas';
 import { Copy, Download, Image as ImageIcon, Loader2, TrendingUp, Wallet } from 'lucide-react';
-import { db } from '../../../services/firebase';
 import { formatKES } from '../../../utils/formatters';
-import { canonicalStatus } from '../../../utils/orderMachine';
-import { PLATFORM_FEE_RATE } from '../../../utils/payouts';
+import { getAdminOrders, getAdminOverview } from '../../../services/adminDataService';
 import {
   ANALYTICS_FOOTER_HEIGHT,
   ANALYTICS_IMAGE_SIZE,
@@ -31,12 +28,7 @@ import {
   ANALYTICS_DAYS,
   STATUS_COLORS,
   buildCompletedOrdersCsv,
-  buildRegistrationSeries,
-  buildRevenueSeries,
-  buildStatusBreakdown,
-  buildTopSellers,
   totalCompletedValue,
-  totalPlatformFees,
 } from '../../../utils/analytics';
 
 const DARK_CARD = 'bg-[#001450] border border-white/10';
@@ -88,8 +80,8 @@ function ChartSkeleton() {
 }
 
 export default function AnalyticsTab() {
+  const [overview, setOverview] = useState(null);
   const [orders, setOrders] = useState([]);
-  const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -102,15 +94,16 @@ export default function AnalyticsTab() {
 
     (async () => {
       try {
-        // Admin reads: firestore.rules allow admins to read every order and
-        // user document. Both collections are read once per visit to the tab.
-        const [ordersSnap, usersSnap] = await Promise.all([
-          getDocs(collection(db, 'orders')),
-          getDocs(collection(db, 'users')),
+        // Both payloads come from the shared backend admin data service — the
+        // same source the Marketplace Admin Control Centre reads — so the
+        // analytics and platform fee match the Overview and Payouts tabs.
+        const [overviewData, ordersData] = await Promise.all([
+          getAdminOverview(),
+          getAdminOrders(),
         ]);
         if (!active) return;
-        setOrders(ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
-        setUsers(usersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+        setOverview(overviewData);
+        setOrders(Array.isArray(ordersData.orders) ? ordersData.orders : []);
         setError('');
       } catch (err) {
         console.error('Analytics data load error:', err);
@@ -125,19 +118,28 @@ export default function AnalyticsTab() {
     };
   }, [reloadKey]);
 
-  const revenueSeries = useMemo(() => buildRevenueSeries(orders), [orders]);
-  const registrationSeries = useMemo(() => buildRegistrationSeries(users), [users]);
-  const statusData = useMemo(() => buildStatusBreakdown(orders), [orders]);
-  const topSellers = useMemo(() => buildTopSellers(orders, 5), [orders]);
-
-  const feesCollected = useMemo(() => totalPlatformFees(orders), [orders]);
-  const completedValue = useMemo(() => totalCompletedValue(orders), [orders]);
-  const completedCount = useMemo(
-    () => orders.filter((order) => canonicalStatus(order.status) === 'completed').length,
-    [orders]
+  const analytics = overview?.analytics || {};
+  const revenueSeries = useMemo(
+    () => (Array.isArray(analytics.revenueSeries) ? analytics.revenueSeries : []),
+    [analytics.revenueSeries]
+  );
+  const registrationSeries = useMemo(
+    () => (Array.isArray(analytics.registrationSeries) ? analytics.registrationSeries : []),
+    [analytics.registrationSeries]
+  );
+  const statusData = useMemo(
+    () => (Array.isArray(analytics.statusBreakdown) ? analytics.statusBreakdown : []),
+    [analytics.statusBreakdown]
+  );
+  const topSellers = useMemo(
+    () => (Array.isArray(analytics.topSellers) ? analytics.topSellers : []),
+    [analytics.topSellers]
   );
 
-  const feePercent = Math.round(PLATFORM_FEE_RATE * 100);
+  const feePercent = Math.max(0, Number(overview?.platformFeePercent) || 0);
+  const feesCollected = Number(overview?.kpis?.platformFeesEarned) || 0;
+  const completedCount = Number(overview?.kpis?.completedOrdersCount) || 0;
+  const completedValue = useMemo(() => totalCompletedValue(orders), [orders]);
 
   const retry = () => {
     setLoading(true);
@@ -150,7 +152,7 @@ export default function AnalyticsTab() {
       toast.error('There are no completed orders to export yet.');
       return;
     }
-    const csv = buildCompletedOrdersCsv(orders);
+    const csv = buildCompletedOrdersCsv(orders, feePercent);
     // BOM keeps Excel from mangling UTF-8 characters in buyer/seller ids.
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -483,8 +485,8 @@ export default function AnalyticsTab() {
 
           <p className="flex items-center gap-1.5 text-[11px] text-konami-text-muted">
             <TrendingUp size={12} />
-            Charts read live Firestore data when this tab opens. Export includes every completed order,
-            not just the last {ANALYTICS_DAYS} days.
+            Charts read live data from the shared admin service when this tab opens. Export includes
+            every completed order, not just the last {ANALYTICS_DAYS} days.
           </p>
         </div>
       )}

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Wallet, TrendingUp, Clock, Package, AlertTriangle, CreditCard } from 'lucide-react';
 import { getSellerOrders } from '../../../services/ordersService';
+import { getPlatformFeePercent } from '../../../services/platformSettingsService';
 import { PAID_AND_PENDING_STATUSES } from '../../../utils/orderMachine';
 import { formatKES, formatDate } from '../../../utils/formatters';
 import { sellerPayout } from '../../../utils/payouts';
@@ -40,6 +41,7 @@ function EarningsError({ onRetry }) {
 export default function EarningsTab({ profile }) {
   const navigate = useNavigate();
   const [orders, setOrders] = useState([]);
+  const [feePercent, setFeePercent] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -48,8 +50,12 @@ export default function EarningsTab({ profile }) {
     setLoading(true);
     setError(null);
     try {
-      const data = await getSellerOrders(profile.uid);
+      const [data, liveFeePercent] = await Promise.all([
+        getSellerOrders(profile.uid),
+        getPlatformFeePercent().catch(() => 0),
+      ]);
       setOrders(data);
+      setFeePercent(liveFeePercent);
     } catch (err) {
       console.error('Earnings fetch error:', err);
       setError('Failed to load earnings');
@@ -59,13 +65,14 @@ export default function EarningsTab({ profile }) {
   }, [profile]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- earnings data fetch
     fetchData();
   }, [fetchData]);
 
   const completedOrders = orders.filter(o => o.status === 'completed');
   const pendingEscrowOrders = orders.filter(o => PAID_AND_PENDING_STATUSES.includes(o.status));
 
-  const totalEarned = completedOrders.reduce((sum, o) => sum + sellerPayout(o.amount), 0);
+  const totalEarned = completedOrders.reduce((sum, o) => sum + sellerPayout(o.amount, feePercent), 0);
   const pendingEscrow = pendingEscrowOrders.reduce((sum, o) => sum + (o.amount || 0), 0);
 
   const now = new Date();
@@ -75,7 +82,7 @@ export default function EarningsTab({ profile }) {
       const d = o.createdAt.toDate ? o.createdAt.toDate() : new Date(o.createdAt);
       return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
     })
-    .reduce((sum, o) => sum + sellerPayout(o.amount), 0);
+    .reduce((sum, o) => sum + sellerPayout(o.amount, feePercent), 0);
 
   if (loading) return <EarningsSkeleton />;
   if (error) return <EarningsError onRetry={fetchData} />;
@@ -174,7 +181,7 @@ export default function EarningsTab({ profile }) {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {completedOrders.map((order) => {
-                  const net = sellerPayout(order.amount);
+                  const net = sellerPayout(order.amount, feePercent);
                   return (
                     <tr key={order.id} className="hover:bg-blue-50 transition-colors">
                       <td className="px-5 py-3 text-sm" style={{ color: '#6B7280' }}>{formatDate(order.createdAt)}</td>

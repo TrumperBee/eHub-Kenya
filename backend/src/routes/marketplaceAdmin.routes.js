@@ -1,9 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
-const { admin, adminDb, adminAuth } = require('../services/firebaseAdmin');
-const { verifyFirebaseToken } = require('../middleware/verifyFirebaseToken');
+const { admin, adminDb } = require('../services/firebaseAdmin');
 const { verifyMarketplaceAdminToken } = require('../middleware/verifyMarketplaceAdminToken');
 const {
   sendSellerApprovedEmail,
@@ -13,57 +10,17 @@ const {
   getUserEmail,
 } = require('../services/emailService');
 const { logAction } = require('../services/auditLog');
-
-const MARKETPLACE_ADMIN_JWT_SECRET = process.env.MARKETPLACE_ADMIN_JWT_SECRET;
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim();
-const PLATFORM_FEE_DOC = 'settings/platformFee';
-
-// Platform fee comes from settings/platformFee.feePercent (default 0). The
-// super admin can update that document in the Firebase Console. During the
-// current fee holiday it stays at 0 so sellers receive the full sale amount.
-async function getPlatformFeePercent() {
-  try {
-    const ref = adminDb.doc(PLATFORM_FEE_DOC);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      // Seed the document on first read so it is editable in the Firebase
-      // Console. Best effort: a failed write must never break the request.
-      await ref
-        .set({
-          feePercent: 0,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        })
-        .catch(() => {});
-      return 0;
-    }
-    const feePercent = Number(snap.data().feePercent);
-    return Number.isFinite(feePercent) && feePercent > 0 ? feePercent : 0;
-  } catch (err) {
-    console.error('Failed to read platform fee settings:', err.message);
-    return 0;
-  }
-}
-
-function calculateFee(amount, feePercent) {
-  return Math.round((Number(amount) || 0) * (feePercent / 100));
-}
-
-// The dashboard uses friendly filter names that do not always match the status
-// values stored by the order flow. Translate them before querying so a filter
-// never silently returns nothing.
-const ORDER_STATUS_FILTERS = {
-  pending: 'pending_payment',
-  awaiting_admin: 'disputed',
-  verifying: 'awaiting_seller_delivery',
-};
-
-function toTimestampMs(value) {
-  if (!value) return 0;
-  if (typeof value.toDate === 'function') return value.toDate().getTime();
-  if (value instanceof Date) return value.getTime();
-  const parsed = new Date(value).getTime();
-  return Number.isFinite(parsed) ? parsed : 0;
-}
+const {
+  getPlatformFeePercent,
+  calculateFee,
+  getPendingSellerUids,
+  getSellerApplication,
+  getOrders,
+  getPayouts,
+  getSoldAccounts,
+  getOverviewStats,
+  timestampMs: toTimestampMs,
+} = require('../services/adminData');
 
 // Consistent route error contract. Logs the failing endpoint plus the original
 // error and stack so Render logs identify the exact query/document, while the
@@ -77,9 +34,8 @@ function sendRouteError(req, res, err) {
   });
 }
 
-// Actor details for the audit trail. Firebase-claim sessions carry the real
-// uid + email, while legacy username/password sessions fall back to the
-// username they signed in with.
+// Actor details for the audit trail. Every Control Centre session carries the
+// real Firebase uid + email from the verified ID token.
 function auditActor(req) {
   const admin = req.marketplaceAdmin || {};
   return {
@@ -109,152 +65,9 @@ async function getPrivateContact(uid) {
   }
 }
 
-// Pending sellers live in sellerApplications (status: 'pending'). Some older
-// user documents also carry sellerStatus: 'pending', so both sources are
-// unioned to avoid hiding either cohort.
-async function getPendingSellerUids() {
-  const [applicationsSnap, usersSnap] = await Promise.all([
-    adminDb.collection('sellerApplications').where('status', '==', 'pending').get(),
-    adminDb.collection('users').where('sellerStatus', '==', 'pending').get(),
-  ]);
-  const uids = new Set();
-  applicationsSnap.docs.forEach((doc) => uids.add(doc.id));
-  usersSnap.docs.forEach((doc) => uids.add(doc.id));
-  return [...uids];
-}
-
-async function getSellerApplication(uid) {
-  try {
-    const snap = await adminDb.doc(`sellerApplications/${uid}`).get();
-    return snap.exists ? { id: snap.id, ...snap.data() } : null;
-  } catch (err) {
-    return null;
-  }
-}
-
-function isSuperAdmin(req) {
-  if (!req.user || !req.user.email) return false;
-  if (!ADMIN_EMAIL) return false;
-  return req.user.email === ADMIN_EMAIL;
-}
-
-function requireSuperAdmin(req, res, next) {
-  if (!isSuperAdmin(req)) {
-    return res.status(403).json({ success: false, error: 'Super admin access required' });
-  }
-  return next();
-}
-
-const DEFAULT_PERMISSIONS = {
-  approveSellers: true,
-  declineSellers: true,
-  viewOrders: true,
-  managePayouts: true,
-  viewAnalytics: true
-};
-
-function generateToken(adminId, permissions, authType = 'legacy') {
-  return jwt.sign(
-    { role: 'marketplace_admin', adminId, permissions, authType },
-    MARKETPLACE_ADMIN_JWT_SECRET,
-    { expiresIn: '12h' }
-  );
-}
-
-/**
- * POST /api/marketplace-admin/login
- * Marketplace admin login with username/password
- * Returns JWT token for subsequent requests
- */
-router.post('/login', async (req, res, next) => {
-  try {
-    const { username, password } = req.body;
-
-    if (!username || !password) {
-      return res.status(400).json({ success: false, error: 'Username and password required' });
-    }
-
-    const adminsRef = adminDb.collection('marketplaceAdmins');
-    const snapshot = await adminsRef.where('username', '==', username).limit(1).get();
-
-    if (snapshot.empty) {
-      return res.status(401).json({ success: false, error: 'Invalid credentials' });
-    }
-
-    const adminDoc = snapshot.docs[0];
-    const adminData = adminDoc.data();
-
-    const passwordMatch = await bcrypt.compare(password, adminData.passwordHash);
-    if (!passwordMatch) {
-      return res.status(401).json({ success: false, error: 'Invalid credentials' });
-    }
-
-    const permissions = adminData.permissions || DEFAULT_PERMISSIONS;
-    const token = generateToken(adminDoc.id, permissions);
-
-    return res.json({
-      success: true,
-      token,
-      admin: {
-        adminId: adminDoc.id,
-        username: adminData.username,
-        displayName: adminData.displayName,
-        permissions
-      }
-    });
-  } catch (err) {
-    return sendRouteError(req, res, err);
-  }
-});
-
-/**
- * POST /api/marketplace-admin/session
- * Exchanges a Firebase ID token carrying the marketplaceAdmin custom claim for
- * a short-lived Control Centre session. This is how users assigned from the
- * super admin dashboard enter the portal after their next login.
- */
-router.post('/session', async (req, res) => {
-  try {
-    const idToken = String(req.body?.idToken || '').trim();
-    if (!idToken) {
-      return res.status(400).json({ success: false, error: 'A Firebase ID token is required' });
-    }
-
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    const claims = decoded || {};
-    if (claims.marketplaceAdmin !== true && claims.role !== 'marketplace_admin') {
-      return res.status(403).json({ success: false, error: 'Marketplace admin access required' });
-    }
-
-    const [userSnap, authUser] = await Promise.all([
-      adminDb.doc(`users/${decoded.uid}`).get(),
-      adminAuth.getUser(decoded.uid),
-    ]);
-    const profile = userSnap.exists ? userSnap.data() : {};
-    const permissions = DEFAULT_PERMISSIONS;
-    const token = generateToken(decoded.uid, permissions, 'firebase');
-
-    return res.json({
-      success: true,
-      token,
-      admin: {
-        adminId: decoded.uid,
-        uid: decoded.uid,
-        username: profile.username || '',
-        displayName: profile.displayName || authUser.displayName || '',
-        email: authUser.email || decoded.email || '',
-        permissions,
-      },
-    });
-  } catch (err) {
-    console.error('Marketplace admin session error:', err.code || err.message);
-    return res.status(401).json({ success: false, error: 'Could not verify your account' });
-  }
-});
-
 /**
  * GET /api/marketplace-admin/me
- * Returns current marketplace admin profile (requires JWT)
+ * Returns the signed-in marketplace admin profile.
  */
 router.get('/me', verifyMarketplaceAdminToken, async (req, res) => {
   try {
@@ -262,47 +75,6 @@ router.get('/me', verifyMarketplaceAdminToken, async (req, res) => {
       success: true,
       admin: req.marketplaceAdmin
     });
-  } catch (err) {
-    return sendRouteError(req, res, err);
-  }
-});
-
-/**
- * POST /api/marketplace-admin/change-password
- * Change password for logged-in marketplace admin
- */
-router.post('/change-password', verifyMarketplaceAdminToken, async (req, res, next) => {
-  try {
-    const { currentPassword, newPassword } = req.body;
-
-    if (!currentPassword || !newPassword) {
-      return res.status(400).json({ success: false, error: 'Current and new password required' });
-    }
-
-    if (newPassword.length < 8) {
-      return res.status(400).json({ success: false, error: 'New password must be at least 8 characters' });
-    }
-
-    const adminRef = adminDb.collection('marketplaceAdmins').doc(req.marketplaceAdmin.adminId);
-    const adminDoc = await adminRef.get();
-
-    if (!adminDoc.exists) {
-      return res.status(404).json({ success: false, error: 'Admin not found' });
-    }
-
-    const adminData = adminDoc.data();
-    const passwordMatch = await bcrypt.compare(currentPassword, adminData.passwordHash);
-    if (!passwordMatch) {
-      return res.status(401).json({ success: false, error: 'Current password incorrect' });
-    }
-
-    const newPasswordHash = await bcrypt.hash(newPassword, 12);
-    await adminRef.update({
-      passwordHash: newPasswordHash,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
-    });
-
-    return res.json({ success: true, message: 'Password updated successfully' });
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -396,60 +168,11 @@ router.get('/sellers/approved', verifyMarketplaceAdminToken, async (req, res, ne
 
 /**
  * GET /api/marketplace-admin/orders
- * Get all orders with optional status filter
+ * Shared admin data source — identical payload to GET /api/admin/orders.
  */
 router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const { status } = req.query;
-    const requestedStatus =
-      status && status !== 'all' ? ORDER_STATUS_FILTERS[status] || status : null;
-
-    // Avoid composite indexes: query by one field only, then sort/limit in
-    // memory. This keeps the endpoint working even before indexes are deployed.
-    const snapshot = requestedStatus
-      ? await adminDb.collection('orders').where('status', '==', requestedStatus).limit(200).get()
-      : await adminDb.collection('orders').orderBy('createdAt', 'desc').limit(100).get();
-
-    const docs = snapshot.docs
-      .slice()
-      .sort((a, b) => toTimestampMs(b.data().createdAt) - toTimestampMs(a.data().createdAt))
-      .slice(0, 100);
-
-    const orders = [];
-
-    for (const doc of docs) {
-      const data = doc.data();
-      // Get buyer/seller usernames
-      let buyerUsername = data.buyerUsername || '';
-      let sellerUsername = data.sellerUsername || '';
-      
-      if (!buyerUsername && data.buyerId) {
-        const buyerSnap = await adminDb.doc(`users/${data.buyerId}`).get();
-        if (buyerSnap.exists) {
-          buyerUsername = buyerSnap.data().username || buyerSnap.data().displayName || '';
-        }
-      }
-      
-      if (!sellerUsername && data.sellerId) {
-        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
-        if (sellerSnap.exists) {
-          sellerUsername = sellerSnap.data().username || sellerSnap.data().displayName || '';
-        }
-      }
-
-      orders.push({
-        id: doc.id,
-        ...data,
-        buyerUsername,
-        sellerUsername,
-        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
-        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
-        resolvedAt: data.resolvedAt?.toDate?.() ? data.resolvedAt.toDate().toISOString() : data.resolvedAt,
-        updatedAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
-      });
-    }
-
-    return res.json({ success: true, orders });
+    return res.json(await getOrders(req.query));
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -457,67 +180,11 @@ router.get('/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
 
 /**
  * GET /api/marketplace-admin/payouts/pending
- * Get completed orders awaiting payout
+ * Shared admin data source — identical payload to GET /api/admin/payouts.
  */
 router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    // Query completed orders only (single-field index), then sort and filter in
-    // memory so this never depends on a composite index being deployed.
-    const snapshot = await adminDb.collection('orders')
-      .where('status', '==', 'completed')
-      .get();
-
-    const completedDocs = snapshot.docs
-      .slice()
-      .sort((a, b) => toTimestampMs(a.data().completedAt) - toTimestampMs(b.data().completedAt));
-
-    const feePercent = await getPlatformFeePercent();
-    const payouts = [];
-    for (const doc of completedDocs) {
-      const data = doc.data();
-      
-      // Skip if already paid
-      if (data.sellerPaid === true) continue;
-      
-      // Get seller contact info
-      let sellerPhone = data.sellerPhone || '';
-      let sellerDisplayName = data.sellerDisplayName || '';
-      let sellerUsername = data.sellerUsername || '';
-      
-      if (data.sellerId) {
-        const sellerSnap = await adminDb.doc(`users/${data.sellerId}`).get();
-        if (sellerSnap.exists) {
-          const sellerData = sellerSnap.data();
-          sellerDisplayName = sellerData.displayName || sellerData.username || '';
-          sellerUsername = sellerData.username || '';
-          
-          const contact = await getPrivateContact(data.sellerId);
-          sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerData.phoneNumber || sellerData.sellerPhone || '';
-        }
-      }
-
-      const amount = Number(data.amount) || 0;
-      const fee = calculateFee(amount, feePercent);
-      const payoutAmount = amount - fee;
-
-      payouts.push({
-        id: doc.id,
-        listingTitle: data.listingTitle || 'Listing',
-        amount,
-        fee,
-        payoutAmount,
-        sellerPhone,
-        sellerDisplayName,
-        sellerUsername,
-        buyerUsername: data.buyerUsername || data.buyerDisplayName || '',
-        buyerDisplayName: data.buyerDisplayName || '',
-        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
-        resolvedAt: data.resolvedAt?.toDate?.() ? data.resolvedAt.toDate().toISOString() : data.resolvedAt,
-        updatedAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
-      });
-    }
-
-    return res.json({ success: true, payouts });
+    return res.json(await getPayouts());
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -525,44 +192,11 @@ router.get('/payouts/pending', verifyMarketplaceAdminToken, async (req, res, nex
 
 /**
  * GET /api/marketplace-admin/overview
- * Get overview statistics
+ * Shared admin data source — identical payload to GET /api/admin/overview.
  */
 router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    const [
-      activeListingsSnap,
-      pendingSellerUids,
-      ordersTodaySnap,
-      completedOrdersSnap,
-    ] = await Promise.all([
-      adminDb.collection('listings').where('status', '==', 'active').get(),
-      getPendingSellerUids(),
-      adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfDay)).get(),
-      // Avoid composite index by filtering completed orders in memory
-      adminDb.collection('orders').where('status', '==', 'completed').get(),
-    ]);
-
-    let revenueToday = 0;
-    completedOrdersSnap.docs.forEach(doc => {
-      const data = doc.data();
-      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
-      if (createdAt >= startOfDay) {
-        revenueToday += Number(data.amount) || 0;
-      }
-    });
-
-    return res.json({
-      success: true,
-      stats: {
-        activeListings: activeListingsSnap.size,
-        pendingApprovals: pendingSellerUids.length,
-        ordersToday: ordersTodaySnap.size,
-        revenueToday,
-      }
-    });
+    return res.json(await getOverviewStats());
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -570,25 +204,28 @@ router.get('/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
 
 /**
  * GET /api/marketplace-admin/activity
- * Get recent activity (order status changes)
+ * Recent activity feed derived from the shared overview data.
  */
 router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const snapshot = await adminDb.collection('orders')
-      .orderBy('updatedAt', 'desc')
-      .limit(20)
-      .get();
-
-    const activity = snapshot.docs.map(doc => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        message: `Order ${String(doc.id).slice(0, 8).toUpperCase()} status: ${data.status}`,
-        createdAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
-      };
+    const overview = await getOverviewStats();
+    return res.json({
+      success: true,
+      activity: overview.activity || [],
+      platformFeePercent: overview.platformFeePercent,
     });
+  } catch (err) {
+    return sendRouteError(req, res, err);
+  }
+});
 
-    return res.json({ success: true, activity });
+/**
+ * GET /api/marketplace-admin/sold-accounts
+ * Shared admin data source — identical payload to GET /api/admin/sold-accounts.
+ */
+router.get('/sold-accounts', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    return res.json(await getSoldAccounts());
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -596,279 +233,11 @@ router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
 
 /**
  * GET /api/marketplace-admin/dashboard/overview
- * Get all data for the Overview tab
+ * All data for the Overview tab, from the shared admin data service.
  */
 router.get('/dashboard/overview', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
-    const endOfYesterday = new Date(startOfToday.getTime() - 1);
-
-    // Fetch all needed data in parallel
-    const [
-      allCompletedOrders,
-      activeListingsSnap,
-      pendingSellerUids,
-      totalUsersSnap,
-      suspendedSellersSnap,
-      ordersTodaySnap,
-      recentOrdersSnap,
-    ] = await Promise.all([
-      adminDb.collection('orders').where('status', '==', 'completed').get(),
-      adminDb.collection('listings').where('status', '==', 'active').get(),
-      getPendingSellerUids(),
-      adminDb.collection('users').get(),
-      adminDb.collection('users').where('suspended', '==', true).get(),
-      adminDb.collection('orders').where('createdAt', '>=', admin.firestore.Timestamp.fromDate(startOfToday)).get(),
-      adminDb.collection('orders').orderBy('createdAt', 'desc').limit(50).get(),
-    ]);
-
-    // Calculate revenue metrics
-    let totalRevenue = 0;
-    let revenueToday = 0;
-    let revenueYesterday = 0;
-    let ordersCompletedToday = 0;
-    let ordersCompletedYesterday = 0;
-
-    allCompletedOrders.docs.forEach(doc => {
-      const data = doc.data();
-      const amount = Number(data.amount) || 0;
-      const createdAt = data.createdAt?.toDate?.() ? data.createdAt.toDate() : new Date(data.createdAt);
-      
-      totalRevenue += amount;
-      
-      if (createdAt >= startOfToday) {
-        revenueToday += amount;
-      } else if (createdAt >= startOfYesterday && createdAt <= endOfYesterday) {
-        revenueYesterday += amount;
-      }
-    });
-
-    // Calculate orders completed today vs yesterday for trend
-    allCompletedOrders.docs.forEach(doc => {
-      const data = doc.data();
-      const completedAt = data.completedAt?.toDate?.() ? data.completedAt.toDate() : new Date(data.completedAt || data.updatedAt);
-      if (completedAt >= startOfToday) {
-        ordersCompletedToday++;
-      } else if (completedAt >= startOfYesterday && completedAt <= endOfYesterday) {
-        ordersCompletedYesterday++;
-      }
-    });
-
-    const feePercent = await getPlatformFeePercent();
-    const platformFeesEarned = calculateFee(totalRevenue, feePercent);
-    const platformFeesToday = calculateFee(revenueToday, feePercent);
-    const platformFeesYesterday = calculateFee(revenueYesterday, feePercent);
-
-    // Calculate trends
-    const revenueTrend = revenueYesterday > 0 
-      ? Math.round(((revenueToday - revenueYesterday) / revenueYesterday) * 100)
-      : (revenueToday > 0 ? 100 : 0);
-    const ordersTrend = ordersCompletedYesterday > 0
-      ? Math.round(((ordersCompletedToday - ordersCompletedYesterday) / ordersCompletedYesterday) * 100)
-      : (ordersCompletedToday > 0 ? 100 : 0);
-    const feesTrend = platformFeesYesterday > 0
-      ? Math.round(((platformFeesToday - platformFeesYesterday) / platformFeesYesterday) * 100)
-      : (platformFeesToday > 0 ? 100 : 0);
-    const approvalsTrend = pendingSellerUids.length > 0 ? 0 : 0; // Simplified
-
-    // --- Chart data for the Overview tab (last 30 days) ---
-    const CHART_DAYS = 30;
-    const chartStatuses = [
-      'pending_payment',
-      'awaiting_seller_delivery',
-      'completed',
-      'disputed',
-      'payment_failed',
-    ];
-    const chartStatusLabels = {
-      pending_payment: 'Pending payment',
-      awaiting_seller_delivery: 'Awaiting delivery',
-      completed: 'Completed',
-      disputed: 'Disputed',
-      payment_failed: 'Payment failed',
-    };
-
-    const startOfWindow = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - (CHART_DAYS - 1)
-    );
-    const startOfWindowMs = startOfWindow.getTime();
-    const nowMs = now.getTime();
-    const dayKey = (date) => {
-      const d = date instanceof Date ? date : new Date(date);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    };
-    const dayLabel = (date) =>
-      date.toLocaleDateString('en-KE', { day: '2-digit', month: 'short' });
-
-    const revenueSeries = [];
-    const registrationSeries = [];
-    const revenueBuckets = new Map();
-    const registrationBuckets = new Map();
-
-    for (let i = CHART_DAYS - 1; i >= 0; i--) {
-      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const key = dayKey(day);
-      const label = dayLabel(day);
-      const revenueBucket = { date: key, label, value: 0 };
-      revenueSeries.push(revenueBucket);
-      revenueBuckets.set(key, revenueBucket);
-      const registrationBucket = { date: key, label, value: 0 };
-      registrationSeries.push(registrationBucket);
-      registrationBuckets.set(key, registrationBucket);
-    }
-
-    allCompletedOrders.docs.forEach((doc) => {
-      const data = doc.data();
-      const completedMs = toTimestampMs(
-        data.completedAt || data.updatedAt || data.createdAt
-      );
-      if (!completedMs || completedMs < startOfWindowMs || completedMs > nowMs) return;
-      const bucket = revenueBuckets.get(dayKey(new Date(completedMs)));
-      if (bucket) bucket.value += Number(data.amount) || 0;
-    });
-
-    totalUsersSnap.docs.forEach((doc) => {
-      const data = doc.data();
-      const registeredMs = toTimestampMs(data.createdAt);
-      if (!registeredMs || registeredMs < startOfWindowMs || registeredMs > nowMs) return;
-      const bucket = registrationBuckets.get(dayKey(new Date(registeredMs)));
-      if (bucket) bucket.value += 1;
-    });
-
-    const sellerSales = new Map();
-    allCompletedOrders.docs.forEach((doc) => {
-      const data = doc.data();
-      const name =
-        data.sellerUsername ||
-        data.sellerName ||
-        data.sellerDisplayName ||
-        'Unknown seller';
-      sellerSales.set(name, (sellerSales.get(name) || 0) + 1);
-    });
-    const topSellers = Array.from(sellerSales, ([name, orders]) => ({ name, orders }))
-      .sort((a, b) => b.orders - a.orders)
-      .slice(0, 5);
-
-    // Count aggregation keeps this cheap instead of downloading every order.
-    let statusCounts = [];
-    try {
-      statusCounts = await Promise.all(
-        chartStatuses.map((status) =>
-          adminDb.collection('orders').where('status', '==', status).count().get()
-        )
-      );
-    } catch (err) {
-      console.error('Failed to count orders by status:', err.message);
-    }
-    const countForStatus = (index) => {
-      const snapshot = statusCounts[index];
-      if (!snapshot || typeof snapshot.data !== 'function') return 0;
-      return Number(snapshot.data().count) || 0;
-    };
-    const statusBreakdown = chartStatuses.map((status, index) => ({
-      status,
-      label: chartStatusLabels[status],
-      count: countForStatus(index),
-    }));
-
-    // Build activity feed from recent orders and other events
-    const activity = [];
-    
-    // Add recent order events
-    for (const doc of recentOrdersSnap.docs.slice(0, 15)) {
-      const data = doc.data();
-      const time = data.updatedAt?.toDate?.() || data.createdAt?.toDate?.() || new Date();
-      const shortId = String(doc.id).slice(0, 8).toUpperCase();
-      
-      let event = null;
-      if (data.status === 'disputed') {
-        event = { type: 'dispute', message: `⚠ Dispute raised on Order #${shortId}`, time, icon: 'alert' };
-      } else if (data.status === 'completed') {
-        event = { type: 'completed', message: `Order #${shortId} completed`, time, icon: 'check' };
-      } else if (data.status === 'awaiting_seller_delivery' && data.paymentStatus === 'paid') {
-        event = { type: 'paid', message: `Order #${shortId} paid — KES ${Number(data.amount).toLocaleString('en-KE')}`, time, icon: 'payment' };
-      } else if (data.status === 'credentials_submitted') {
-        event = { type: 'credentials', message: `@${data.sellerUsername || 'seller'} submitted credentials for Order #${shortId}`, time, icon: 'credentials' };
-      } else if (data.status === 'pending_payment') {
-        event = { type: 'created', message: `Order #${shortId} created`, time, icon: 'create' };
-      }
-      
-      if (event) activity.push(event);
-    }
-
-    // Add recent seller applications (sellerApplications + legacy pending field)
-    for (const uid of pendingSellerUids.slice(0, 10)) {
-      const [userSnap, application] = await Promise.all([
-        adminDb.doc(`users/${uid}`).get(),
-        getSellerApplication(uid),
-      ]);
-      const userData = userSnap.exists ? userSnap.data() : {};
-      const time =
-        application?.submittedAt?.toDate?.() ||
-        userData.createdAt?.toDate?.() ||
-        new Date();
-      activity.push({
-        type: 'seller_application',
-        message: `New seller application from @${
-          userData.username || userData.displayName ||
-          application?.desiredSellerName || application?.displayName || 'unknown'
-        }`,
-        time,
-        icon: 'user-plus',
-      });
-    }
-
-    // Sort activity by time descending and limit to 15
-    activity.sort((a, b) => new Date(b.time) - new Date(a.time));
-    const limitedActivity = activity.slice(0, 15).map(a => ({
-      type: a.type,
-      message: a.message,
-      icon: a.icon,
-      time: a.time.toISOString ? a.time.toISOString() : new Date(a.time).toISOString(),
-      relativeTime: formatRelativeTime(a.time),
-    }));
-
-    function formatRelativeTime(date) {
-      const diff = Date.now() - new Date(date).getTime();
-      const minutes = Math.floor(diff / 60000);
-      if (minutes < 1) return 'Just now';
-      if (minutes < 60) return `${minutes}m ago`;
-      const hours = Math.floor(minutes / 60);
-      if (hours < 24) return `${hours}h ago`;
-      const days = Math.floor(hours / 24);
-      return `${days}d ago`;
-    }
-
-    return res.json({
-      success: true,
-      kpis: {
-        totalRevenue,
-        revenueTrend,
-        platformFeesEarned,
-        feesTrend,
-        ordersToday: ordersTodaySnap.size,
-        ordersTrend,
-        pendingApprovals: pendingSellerUids.length,
-        approvalsTrend,
-      },
-      activity: limitedActivity,
-      analytics: {
-        days: CHART_DAYS,
-        revenueSeries,
-        registrationSeries,
-        statusBreakdown,
-        topSellers,
-      },
-      platformHealth: {
-        activeListings: activeListingsSnap.size,
-        totalUsers: totalUsersSnap.size,
-        suspendedSellers: suspendedSellersSnap.size,
-      },
-    });
+    return res.json(await getOverviewStats());
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -1240,107 +609,11 @@ router.patch('/sellers/:uid/reinstate', verifyMarketplaceAdminToken, async (req,
 
 /**
  * GET /api/marketplace-admin/dashboard/orders
- * Get orders for Orders tab with filters
+ * Orders tab with filters, from the shared admin data service.
  */
 router.get('/dashboard/orders', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    const { status, limit = '100' } = req.query;
-    const requestedStatus =
-      status && status !== 'all' ? ORDER_STATUS_FILTERS[status] || status : null;
-    const resultLimit = Math.min(parseInt(limit, 10) || 100, 500);
-
-    // Query on a single field so Firestore never asks for a composite index.
-    // Sorting and limiting happen in memory afterwards.
-    const snapshot = requestedStatus
-      ? await adminDb.collection('orders').where('status', '==', requestedStatus).limit(500).get()
-      : await adminDb.collection('orders').orderBy('createdAt', 'desc').limit(resultLimit).get();
-
-    const docs = snapshot.docs
-      .slice()
-      .sort((a, b) => toTimestampMs(b.data().createdAt) - toTimestampMs(a.data().createdAt))
-      .slice(0, resultLimit);
-
-    const feePercent = await getPlatformFeePercent();
-    const orders = [];
-    for (const doc of docs) {
-      const data = doc.data();
-      
-      // Get buyer/seller details
-      let buyerUsername = data.buyerUsername || '';
-      let sellerUsername = data.sellerUsername || '';
-      let buyerPhone = data.buyerPhone || '';
-      let sellerPhone = data.sellerPhone || '';
-      let buyerEmail = data.buyerEmail || '';
-      let sellerEmail = data.sellerEmail || '';
-      
-      if (data.buyerId) {
-        const [buyerSnap, contact] = await Promise.all([
-          adminDb.doc(`users/${data.buyerId}`).get(),
-          getPrivateContact(data.buyerId),
-        ]);
-        if (buyerSnap.exists) {
-          const b = buyerSnap.data();
-          buyerUsername = b.username || b.displayName || '';
-          buyerEmail = contact.email || b.email || '';
-        }
-        buyerPhone = contact.phoneNumber || contact.whatsappNumber || buyerPhone;
-      }
-      
-      if (data.sellerId) {
-        const [sellerSnap, contact] = await Promise.all([
-          adminDb.doc(`users/${data.sellerId}`).get(),
-          getPrivateContact(data.sellerId),
-        ]);
-        if (sellerSnap.exists) {
-          const s = sellerSnap.data();
-          sellerUsername = s.username || s.displayName || '';
-          sellerEmail = contact.email || s.email || '';
-        }
-        sellerPhone = contact.phoneNumber || contact.whatsappNumber || sellerPhone;
-      }
-
-      const amount = Number(data.amount) || 0;
-      const fee = calculateFee(amount, feePercent);
-      const sellerAmount = amount - fee;
-
-      orders.push({
-        id: doc.id,
-        shortId: String(doc.id).slice(0, 8).toUpperCase(),
-        status: data.status,
-        paymentStatus: data.paymentStatus,
-        buyerUsername,
-        sellerUsername,
-        // Convenience aliases used by the Orders tab and detail modal.
-        buyerName: buyerUsername,
-        sellerName: sellerUsername,
-        buyerPhone,
-        sellerPhone,
-        buyerEmail,
-        sellerEmail,
-        amount,
-        fee,
-        sellerAmount,
-        disputed: data.status === 'disputed',
-        listingTitle: data.listingTitle || '',
-        createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
-        paidAt: data.paidAt?.toDate?.() ? data.paidAt.toDate().toISOString() : data.paidAt,
-        credentialsSubmittedAt: data.credentialsSubmittedAt?.toDate?.() ? data.credentialsSubmittedAt.toDate().toISOString() : data.credentialsSubmittedAt,
-        updatedAt: data.updatedAt?.toDate?.() ? data.updatedAt.toDate().toISOString() : data.updatedAt,
-        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
-        verificationStartedAt: data.verificationStartedAt?.toDate?.() ? data.verificationStartedAt.toDate().toISOString() : data.verificationStartedAt,
-        verificationDeadline: data.verificationDeadline?.toDate?.() ? data.verificationDeadline.toDate().toISOString() : data.verificationDeadline,
-        disputeReason: data.disputeReason || '',
-        disputeDetails: data.disputeDetails || '',
-        disputeStatus: data.disputeStatus || '',
-        sellerTier: data.sellerTier || '',
-        credentials: data.delivery ? {
-          email: data.delivery.accountEmail || '',
-          password: data.delivery.accountPassword || '',
-        } : null,
-      });
-    }
-
-    return res.json({ success: true, orders });
+    return res.json(await getOrders(req.query));
   } catch (err) {
     return sendRouteError(req, res, err);
   }
@@ -1506,85 +779,11 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
 
 /**
  * GET /api/marketplace-admin/dashboard/payouts
- * Get pending payouts for Payouts tab
+ * Pending payouts for Payouts tab, from the shared admin data service.
  */
 router.get('/dashboard/payouts', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    // Query completed orders only (single-field index), then sort in memory.
-    // Filtering sellerPaid in memory also avoids a composite index.
-    const snapshot = await adminDb.collection('orders')
-      .where('status', '==', 'completed')
-      .get();
-
-    const completedDocs = snapshot.docs
-      .slice()
-      .sort((a, b) => toTimestampMs(a.data().completedAt) - toTimestampMs(b.data().completedAt));
-
-    const feePercent = await getPlatformFeePercent();
-    const payouts = [];
-    for (const doc of completedDocs) {
-      const data = doc.data();
-      
-      // Skip if already paid
-      if (data.sellerPaid === true) continue;
-      
-      // Get seller contact info
-      let sellerPhone = data.sellerPhone || '';
-      let sellerDisplayName = data.sellerDisplayName || '';
-      let sellerUsername = data.sellerUsername || '';
-      let sellerEmail = data.sellerEmail || '';
-      
-      if (data.sellerId) {
-        const [sellerSnap, contact] = await Promise.all([
-          adminDb.doc(`users/${data.sellerId}`).get(),
-          getPrivateContact(data.sellerId),
-        ]);
-        if (sellerSnap.exists) {
-          const sellerData = sellerSnap.data();
-          sellerDisplayName = sellerData.displayName || sellerData.username || '';
-          sellerUsername = sellerData.username || '';
-          sellerEmail = contact.email || sellerData.email || '';
-          sellerPhone =
-            contact.phoneNumber ||
-            contact.whatsappNumber ||
-            sellerData.phoneNumber ||
-            sellerData.sellerPhone ||
-            sellerPhone;
-        }
-        sellerPhone =
-          contact.phoneNumber || contact.whatsappNumber || sellerPhone;
-      }
-
-      const amount = Number(data.amount) || 0;
-      const fee = calculateFee(amount, feePercent);
-      const payoutAmount = amount - fee;
-
-      payouts.push({
-        id: doc.id,
-        shortId: String(doc.id).slice(0, 8).toUpperCase(),
-        sellerDisplayName,
-        sellerUsername,
-        sellerPhone,
-        // Convenience aliases used by the Payouts tab and mark-paid modal.
-        sellerName: sellerDisplayName || sellerUsername,
-        sellerEmail,
-        mpesaPhone: sellerPhone,
-        mpesaName: sellerDisplayName,
-        platformFee: fee,
-        status: 'pending',
-        requestedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
-        amount,
-        fee,
-        payoutAmount,
-        buyerUsername: data.buyerUsername || data.buyerDisplayName || '',
-        completedAt: data.completedAt?.toDate?.() ? data.completedAt.toDate().toISOString() : data.completedAt,
-      });
-    }
-
-    const totalPending = payouts.reduce((sum, p) => sum + p.payoutAmount, 0);
-    const totalFees = payouts.reduce((sum, p) => sum + p.fee, 0);
-
-    return res.json({ success: true, payouts, totalPending, totalFees, count: payouts.length });
+    return res.json(await getPayouts());
   } catch (err) {
     return sendRouteError(req, res, err);
   }

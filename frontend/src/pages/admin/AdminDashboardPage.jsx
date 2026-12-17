@@ -1,9 +1,7 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { collection, query, where, onSnapshot, getCountFromServer } from 'firebase/firestore';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import { db } from '../../services/firebase';
 import AdminLayout from '../../components/admin/AdminLayout';
 import PayoutsTab from './tabs/PayoutsTab';
 import UsersTab from './tabs/UsersTab';
@@ -18,10 +16,10 @@ import MarketplaceAdminsTab from './tabs/MarketplaceAdminsTab';
 import AuditLogTab from './tabs/AuditLogTab';
 import { BACKEND_URL } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
-import { sellerPayout } from '../../utils/payouts';
 import { useAuth } from '../../context/AuthContext';
 import useOpenDisputeCount from '../../hooks/useOpenDisputeCount';
 import { uploadListingImages } from '../../services/paymentService';
+import { getAdminOverview, getAdminPayouts } from '../../services/adminDataService';
 import {
   BarChart3,
   Banknote,
@@ -491,75 +489,45 @@ export default function AdminDashboardPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const [completedOrders, setCompletedOrders] = useState([]);
-  const [ordersLoading, setOrdersLoading] = useState(true);
-  const [counts, setCounts] = useState({ users: 0, activeListings: 0 });
-  const [countsLoading, setCountsLoading] = useState(true);
+  const [overview, setOverview] = useState(null);
+  const [payoutsData, setPayoutsData] = useState(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [payoutsLoading, setPayoutsLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState('');
   const [reconciling, setReconciling] = useState(false);
 
-  // Completed orders drive both the Total Sales card and the Payouts tab. One
-  // live listener keeps them in step when a payout is marked as paid.
-  useEffect(() => {
-    const q = query(collection(db, 'orders'), where('status', '==', 'completed'));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        setCompletedOrders(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setOrdersLoading(false);
-      },
-      (err) => {
-        console.error('Completed orders subscription error:', err);
-        setOrdersLoading(false);
-      }
-    );
-    return unsub;
-  }, []);
-
-  const loadCounts = async () => {
+  // Cards and the Payouts tab both come from the shared backend admin data
+  // service — the same source the Marketplace Admin Control Centre reads — so
+  // Orders / Payouts / Overview figures and status labels cannot diverge.
+  const loadDashboard = useCallback(async () => {
+    setOverviewLoading(true);
+    setPayoutsLoading(true);
+    setDashboardError('');
     try {
-      const [usersSnap, listingsSnap] = await Promise.all([
-        getCountFromServer(collection(db, 'users')),
-        getCountFromServer(query(collection(db, 'listings'), where('status', '==', 'active'))),
+      const [overviewData, payouts] = await Promise.all([
+        getAdminOverview(),
+        getAdminPayouts(),
       ]);
-      setCounts({
-        users: usersSnap.data().count,
-        activeListings: listingsSnap.data().count,
-      });
+      setOverview(overviewData);
+      setPayoutsData(payouts);
     } catch (err) {
-      console.error('Dashboard counts error:', err);
+      console.error('Dashboard data load error:', err);
+      setDashboardError(
+        err?.response?.data?.error || 'Could not load dashboard data from the server.'
+      );
     } finally {
-      setCountsLoading(false);
+      setOverviewLoading(false);
+      setPayoutsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    let active = true;
-    async function fetchCounts() {
-      try {
-        const [usersSnap, listingsSnap] = await Promise.all([
-          getCountFromServer(collection(db, 'users')),
-          getCountFromServer(query(collection(db, 'listings'), where('status', '==', 'active'))),
-        ]);
-        if (!active) return;
-        setCounts({
-          users: usersSnap.data().count,
-          activeListings: listingsSnap.data().count,
-        });
-      } catch (err) {
-        console.error('Dashboard counts error:', err);
-      } finally {
-        if (active) setCountsLoading(false);
-      }
-    }
-    fetchCounts();
-    return () => {
-      active = false;
-    };
   }, []);
 
-  const refreshCounts = () => {
-    setCountsLoading(true);
-    loadCounts();
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial dashboard fetch
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const refreshDashboard = () => {
+    loadDashboard();
   };
 
   const handleReconcileStats = async () => {
@@ -567,17 +535,13 @@ export default function AdminDashboardPage() {
     setReconciling(true);
     try {
       const idToken = await currentUser.getIdToken();
-      const { data } = await axios.post(
+      await axios.post(
         `${BACKEND_URL}/api/stats/reconcile`,
         {},
         { headers: { Authorization: `Bearer ${idToken}` } }
       );
-      setCounts((prev) => ({
-        ...prev,
-        users: data?.stats?.totalUsers ?? prev.users,
-        activeListings: data?.stats?.totalAccountsListed ?? prev.activeListings,
-      }));
       toast.success('Homepage statistics recalculated from live data.');
+      await loadDashboard();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Failed to recalculate stats');
     } finally {
@@ -585,38 +549,35 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const totalSalesValue = completedOrders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
-  const pendingPayoutOrders = completedOrders.filter((order) => order.sellerPaid !== true);
-  const pendingPayoutValue = pendingPayoutOrders.reduce(
-    (sum, order) => sum + sellerPayout(order.amount),
-    0
-  );
+  const kpis = overview?.kpis || {};
+  const platformHealth = overview?.platformHealth || {};
+  const cardsLoading = overviewLoading && !overview;
 
   const cards = [
     {
       label: 'Total Sales',
-      value: ordersLoading ? '...' : `${completedOrders.length}`,
-      sub: `${formatKES(totalSalesValue)} processed`,
+      value: cardsLoading ? '...' : `${kpis.completedOrdersCount ?? 0}`,
+      sub: `${formatKES(kpis.totalRevenue || 0)} processed`,
       icon: <Banknote size={18} />,
       tone: 'blue',
     },
     {
       label: 'Pending Payouts',
-      value: ordersLoading ? '...' : `${pendingPayoutOrders.length}`,
-      sub: `${formatKES(pendingPayoutValue)} to send sellers`,
+      value: cardsLoading ? '...' : `${kpis.pendingPayoutsCount ?? 0}`,
+      sub: `${formatKES(kpis.pendingPayoutsValue || 0)} to send sellers`,
       icon: <Wallet size={18} />,
       tone: 'gold',
     },
     {
       label: 'Active Listings',
-      value: countsLoading ? '...' : `${counts.activeListings}`,
+      value: cardsLoading ? '...' : `${platformHealth.activeListings ?? 0}`,
       sub: 'Live on the marketplace',
       icon: <Package size={18} />,
       tone: 'green',
     },
     {
       label: 'Registered Users',
-      value: countsLoading ? '...' : `${counts.users}`,
+      value: cardsLoading ? '...' : `${platformHealth.totalUsers ?? 0}`,
       sub: 'Buyers, sellers and admins',
       icon: <Users size={18} />,
       tone: 'purple',
@@ -624,7 +585,7 @@ export default function AdminDashboardPage() {
   ];
 
   const badgeFor = (id) => {
-    if (id === 'payouts') return pendingPayoutOrders.length;
+    if (id === 'payouts') return kpis.pendingPayoutsCount || 0;
     if (id === 'disputes') return openDisputes || 0;
     return 0;
   };
@@ -641,11 +602,11 @@ export default function AdminDashboardPage() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={refreshCounts}
-              disabled={countsLoading}
+              onClick={refreshDashboard}
+              disabled={overviewLoading}
               className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-konami-mid-gray text-konami-text-dim hover:text-konami-text transition-colors disabled:opacity-60"
             >
-              <RefreshCw size={14} className={countsLoading ? 'animate-spin' : ''} />
+              <RefreshCw size={14} className={overviewLoading ? 'animate-spin' : ''} />
               Refresh
             </button>
             <button
@@ -659,6 +620,19 @@ export default function AdminDashboardPage() {
             </button>
           </div>
         </div>
+
+        {dashboardError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <span>{dashboardError}</span>
+            <button
+              type="button"
+              onClick={refreshDashboard}
+              className="text-xs font-bold uppercase tracking-wide underline"
+            >
+              Try again
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {cards.map((card) => (
@@ -702,7 +676,11 @@ export default function AdminDashboardPage() {
         <section>
           {tab === 'analytics' && <AnalyticsTab />}
           {tab === 'payouts' && (
-            <PayoutsTab orders={completedOrders} loading={ordersLoading} />
+            <PayoutsTab
+              data={payoutsData}
+              loading={payoutsLoading}
+              onRefresh={loadDashboard}
+            />
           )}
           {tab === 'users' && <UsersTab />}
           {tab === 'sellers' && <AdminApplicationsPage embedded />}

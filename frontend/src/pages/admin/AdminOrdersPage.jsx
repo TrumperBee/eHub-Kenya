@@ -1,56 +1,75 @@
 import TableSkeleton from '../../components/admin/TableSkeleton';
 import React, { useState, useEffect } from 'react';
-import { collection, query, orderBy, getDocs } from 'firebase/firestore';
-import { db } from '../../services/firebase';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/admin/AdminLayout';
 import { ORDER_STATUS } from '../../utils/constants';
 import { formatKES, formatDate } from '../../utils/formatters';
 import { ChevronDown, ChevronUp, CheckCircle, RotateCcw, X } from 'lucide-react';
 import { resolveOrder } from '../../services/paymentService';
+import { getAdminOrders } from '../../services/adminDataService';
 
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'pending', label: 'Pending' },
-  { id: 'awaiting', label: 'Awaiting Delivery' },
-  { id: 'disputed', label: 'Disputed' },
-  { id: 'completed', label: 'Completed' },
+const DEFAULT_FILTERS = [{ value: 'all', label: 'All' }];
+
+// Statuses the super admin can resolve from the Orders table. Canonical values
+// only — legacy aliases are normalised by the shared backend service.
+const RELEASABLE_STATUSES = [
+  'disputed',
+  'awaiting_seller_delivery',
+  'credentials_submitted',
 ];
 
-const matchesFilter = (order, filterId) => {
-  const status = order.status;
-  switch (filterId) {
-    case 'pending':
-      return ['pending_payment', 'payment_pending'].includes(status);
-    case 'awaiting':
-      return [
-        'awaiting_seller_delivery',
-        'credentials_submitted',
-        'payment_confirmed',
-        'in_transfer',
-      ].includes(status);
-    case 'disputed':
-      return status === 'disputed';
-    case 'completed':
-      return status === 'completed';
-    default:
-      return true;
-  }
-};
+const buyerNameOf = (order) =>
+  order.buyerName || order.buyerDisplayName || order.buyerUsername || '-';
+const sellerNameOf = (order) =>
+  order.sellerName || order.sellerDisplayName || order.sellerUsername || '-';
 
 export default function AdminOrdersPage({ embedded = false }) {
   const [orders, setOrders] = useState([]);
+  const [statusOptions, setStatusOptions] = useState(DEFAULT_FILTERS);
+  const [statusCounts, setStatusCounts] = useState({});
+  const [allOrders, setAllOrders] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [acting, setActing] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc')))
-      .then(snap => setOrders(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- filter data fetch
+    setLoading(true);
+    setError('');
+    getAdminOrders(filter === 'all' ? {} : { status: filter })
+      .then((data) => {
+        if (!active) return;
+        setOrders(Array.isArray(data.orders) ? data.orders : []);
+        setAllOrders(Number.isFinite(Number(data.allOrders)) ? Number(data.allOrders) : 0);
+        setStatusCounts(data.statusCounts || {});
+        setStatusOptions([
+          { value: 'all', label: 'All' },
+          ...(Array.isArray(data.statusOptions) ? data.statusOptions : []).map((option) => ({
+            value: option.value,
+            label: option.label,
+          })),
+        ]);
+      })
+      .catch((err) => {
+        console.error('Admin orders load error:', err);
+        if (active) {
+          setError(err?.response?.data?.error || 'Could not load orders from the server.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filter, reloadTick]);
+
+  const reload = () => setReloadTick((tick) => tick + 1);
 
   const handleReleaseEscrow = async (order) => {
     setActing(true);
@@ -58,8 +77,8 @@ export default function AdminOrdersPage({ embedded = false }) {
       // Server-side: writes order/listing/chat, updates stats + notifications,
       // and sends the order-completed emails. Manual payout stays with admin.
       await resolveOrder(order.id, 'release');
-      setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'completed', escrowStatus: 'released' } : o));
       toast.success('Escrow released. Order completed.');
+      reload();
     } catch {
       toast.error('Failed to release escrow');
     } finally {
@@ -72,8 +91,8 @@ export default function AdminOrdersPage({ embedded = false }) {
     setActing(true);
     try {
       await resolveOrder(order.id, 'refund');
-      setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: 'refunded', escrowStatus: 'refunded' } : o));
       toast.success('Order marked refunded. Complete the refund in the ZetuPay dashboard.');
+      reload();
     } catch {
       toast.error('Failed to refund order');
     } finally {
@@ -82,8 +101,12 @@ export default function AdminOrdersPage({ embedded = false }) {
     }
   };
 
-  const filtered = orders.filter((order) => matchesFilter(order, filter));
-  const countFor = (id) => orders.filter((order) => matchesFilter(order, id)).length;
+  const countFor = (status) => {
+    if (status === 'all') {
+      return Number.isFinite(Number(statusCounts.all)) ? Number(statusCounts.all) : allOrders;
+    }
+    return Number(statusCounts[status]) || 0;
+  };
 
   const content = (
     <>
@@ -91,18 +114,19 @@ export default function AdminOrdersPage({ embedded = false }) {
         <div>
           <h2 className="font-heading text-lg font-bold text-konami-text">All Orders</h2>
           <p className="text-xs text-konami-text-muted mt-0.5">
-            {orders.length} orders · escrow actions are final and notify both parties.
+            {allOrders} orders · escrow actions are final and notify both parties.
           </p>
         </div>
         <div className="flex gap-1 bg-konami-light-gray rounded-lg p-1 flex-wrap">
-          {FILTERS.map((item) => {
-            const count = countFor(item.id);
-            const isDisputedChip = item.id === 'disputed';
-            const active = filter === item.id;
+          {statusOptions.map((item) => {
+            const count = countFor(item.value);
+            const isDisputedChip = item.value === 'disputed';
+            const active = filter === item.value;
             return (
               <button
-                key={item.id}
-                onClick={() => setFilter(item.id)}
+                key={item.value}
+                type="button"
+                onClick={() => setFilter(item.value)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                   active
                     ? isDisputedChip
@@ -120,11 +144,18 @@ export default function AdminOrdersPage({ embedded = false }) {
         </div>
       </div>
 
-      {loading ? (
+      {error ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={reload} className="text-xs font-bold uppercase tracking-wide underline">
+            Try again
+          </button>
+        </div>
+      ) : loading ? (
         <TableSkeleton />
-      ) : filtered.length === 0 ? (
+      ) : orders.length === 0 ? (
         <p className="text-konami-text-muted text-sm">
-          {orders.length === 0 ? 'No orders yet.' : 'No orders match this filter.'}
+          {allOrders === 0 ? 'No orders yet.' : 'No orders match this filter.'}
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -145,16 +176,12 @@ export default function AdminOrdersPage({ embedded = false }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-konami-mid-gray">
-              {filtered.map((order) => {
+              {orders.map((order) => {
                 const cfg = ORDER_STATUS[order.status] || {};
                 const isExpanded = expanded === order.id;
                 const isDisputed = order.status === 'disputed';
-                const canRelease = [
-                  'disputed',
-                  'payment_confirmed',
-                  'awaiting_seller_delivery',
-                  'credentials_submitted',
-                ].includes(order.status);
+                const canRelease = RELEASABLE_STATUSES.includes(order.status);
+                const statusText = order.statusLabel || cfg.label || order.status || 'Unknown';
                 return (
                   <React.Fragment key={order.id}>
                     <tr
@@ -164,30 +191,46 @@ export default function AdminOrdersPage({ embedded = false }) {
                           : 'hover:bg-konami-light-gray'
                       }`}
                     >
-                      <td className={`py-3 text-sm font-mono ${isDisputed ? 'pl-2 text-konami-red font-semibold' : 'text-konami-text-dim'}`}>{order.id?.slice(0, 8)}...</td>
-                      <td className="py-3 text-sm text-konami-text">{order.buyerDisplayName || '-'}</td>
-                      <td className="py-3 text-sm text-konami-text">{order.sellerDisplayName || '-'}</td>
+                      <td className={`py-3 text-sm font-mono ${isDisputed ? 'pl-2 text-konami-red font-semibold' : 'text-konami-text-dim'}`}>
+                        {order.shortId || String(order.id || '').slice(0, 8).toUpperCase()}
+                      </td>
+                      <td className="py-3 text-sm text-konami-text">{buyerNameOf(order)}</td>
+                      <td className="py-3 text-sm text-konami-text">{sellerNameOf(order)}</td>
                       <td className="py-3 text-sm text-konami-text-dim max-w-[150px] truncate">{order.listingTitle || '-'}</td>
                       <td className="py-3 text-sm font-semibold text-konami-text">{formatKES(order.amount)}</td>
                       <td className="py-3 text-sm font-mono text-konami-text-dim">{order.paymentReference || '-'}</td>
                       <td className="py-3 text-sm text-konami-text-dim capitalize">{order.paymentChannel ? order.paymentChannel.replace('_', ' ') : '-'}</td>
                       <td className="py-3">
-                        <span className={`text-xs font-semibold ${isDisputed ? 'text-konami-red' : cfg.color || 'text-konami-text-dim'}`}>{cfg.label || order.status}</span>
+                        <span className={`text-xs font-semibold ${isDisputed ? 'text-konami-red' : cfg.color || 'text-konami-text-dim'}`}>
+                          {statusText}
+                        </span>
                       </td>
                       <td className="py-3 text-sm text-konami-text-dim">{order.escrowStatus || '-'}</td>
                       <td className="py-3 text-sm text-konami-text-dim">{formatDate(order.createdAt)}</td>
                       <td className="py-3">
                         <div className="flex gap-1">
-                          <button onClick={() => setExpanded(isExpanded ? null : order.id)} className="px-2 py-1 text-xs bg-konami-light-gray text-konami-text-dim rounded-lg border border-konami-mid-gray hover:text-konami-text transition-colors">
+                          <button
+                            type="button"
+                            onClick={() => setExpanded(isExpanded ? null : order.id)}
+                            className="px-2 py-1 text-xs bg-konami-light-gray text-konami-text-dim rounded-lg border border-konami-mid-gray hover:text-konami-text transition-colors"
+                          >
                             {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                           </button>
                           {canRelease && (
-                            <button onClick={() => setPendingAction({ order, type: 'release' })} className="px-2 py-1 text-xs bg-green-600/20 text-green-500 rounded-lg border border-green-400/30 hover:bg-green-600/30 transition-colors">
+                            <button
+                              type="button"
+                              onClick={() => setPendingAction({ order, type: 'release' })}
+                              className="px-2 py-1 text-xs bg-green-600/20 text-green-500 rounded-lg border border-green-400/30 hover:bg-green-600/30 transition-colors"
+                            >
                               Release
                             </button>
                           )}
                           {isDisputed && (
-                            <button onClick={() => setPendingAction({ order, type: 'refund' })} className="px-2 py-1 text-xs bg-red-600/20 text-red-500 rounded-lg border border-red-400/30 hover:bg-red-600/30 transition-colors">
+                            <button
+                              type="button"
+                              onClick={() => setPendingAction({ order, type: 'refund' })}
+                              className="px-2 py-1 text-xs bg-red-600/20 text-red-500 rounded-lg border border-red-400/30 hover:bg-red-600/30 transition-colors"
+                            >
                               Refund
                             </button>
                           )}
@@ -206,7 +249,7 @@ export default function AdminOrdersPage({ embedded = false }) {
                             <p><span className="text-konami-text-muted">Contact Phone:</span> {order.paymentPhone || '-'}</p>
                             {isDisputed && order.paymentReference && (
                               <p className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800">
-                                Refunds are done manually in ZetuPay: search reference <span className="font-mono">"{order.paymentReference || order.zetupayReference}"</span>, issue the refund, then mark the order Refunded.
+                                Refunds are done manually in ZetuPay: search reference <span className="font-mono">&quot;{order.paymentReference || order.zetupayReference}&quot;</span>, issue the refund, then mark the order Refunded.
                               </p>
                             )}
                           </div>
@@ -220,7 +263,8 @@ export default function AdminOrdersPage({ embedded = false }) {
           </table>
         </div>
       )}
-    {pendingAction && (
+
+      {pendingAction && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => !acting && setPendingAction(null)}>
           <div className="bg-white border border-gray-200 rounded-2xl p-6 max-w-lg w-full" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3 mb-4">
@@ -235,7 +279,7 @@ export default function AdminOrdersPage({ embedded = false }) {
                   <p className="text-xs text-konami-text-muted">{formatKES(pendingAction.order.amount)} — {pendingAction.order.listingTitle || 'Untitled'}</p>
                 </div>
               </div>
-              <button onClick={() => !acting && setPendingAction(null)} disabled={acting} className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-konami-text-muted hover:text-konami-text" aria-label="Close">
+              <button type="button" onClick={() => !acting && setPendingAction(null)} disabled={acting} className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-konami-text-muted hover:text-konami-text" aria-label="Close">
                 <X size={18} />
               </button>
             </div>
@@ -254,16 +298,17 @@ export default function AdminOrdersPage({ embedded = false }) {
               {pendingAction.order.paymentReference && (
                 <p className="mt-2 text-xs text-konami-text-muted">
                   Complete the {pendingAction.type === 'refund' ? 'refund' : 'payout'} manually: ZetuPay dashboard → search reference{' '}
-                  <span className="font-mono">"{pendingAction.order.paymentReference}"</span>
+                  <span className="font-mono">&quot;{pendingAction.order.paymentReference}&quot;</span>
                 </p>
               )}
             </div>
 
             <div className="flex gap-3">
-              <button onClick={() => setPendingAction(null)} disabled={acting} className="flex-1 py-2.5 rounded-lg text-sm font-semibold border transition-colors" style={{ borderColor: '#D1D5DB', color: '#374151' }}>
+              <button type="button" onClick={() => setPendingAction(null)} disabled={acting} className="flex-1 py-2.5 rounded-lg text-sm font-semibold border transition-colors" style={{ borderColor: '#D1D5DB', color: '#374151' }}>
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => pendingAction.type === 'refund' ? handleRefund(pendingAction.order) : handleReleaseEscrow(pendingAction.order)}
                 disabled={acting}
                 className="flex-1 py-2.5 rounded-lg text-sm font-semibold text-white transition-colors"

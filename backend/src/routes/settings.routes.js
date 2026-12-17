@@ -8,6 +8,7 @@ const express = require('express');
 const router = express.Router();
 const { admin, adminDb } = require('../services/firebaseAdmin');
 const { verifyFirebaseToken } = require('../middleware/verifyFirebaseToken');
+const { getPlatformFeePercent } = require('../services/adminData');
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'ochiengv250@gmail.com';
 const MAINTENANCE_DOC = 'settings/maintenanceMode';
@@ -31,6 +32,19 @@ router.get('/maintenance', async (req, res) => {
   } catch (err) {
     console.error('Maintenance status read error:', err);
     res.status(500).json({ error: 'Could not read maintenance settings' });
+  }
+});
+
+// GET /api/settings/platform-fee — public read of the live platform fee
+// percentage stored at settings/platformFee.feePercent (default 0). Frontend
+// payout displays use this instead of a hardcoded rate.
+router.get('/platform-fee', async (req, res) => {
+  try {
+    const feePercent = await getPlatformFeePercent();
+    return res.json({ success: true, feePercent });
+  } catch (err) {
+    console.error('Platform fee read error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not read platform fee settings' });
   }
 });
 

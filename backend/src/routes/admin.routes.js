@@ -21,6 +21,13 @@ const { approveSellerApplication, VALID_SELLER_UID } = require('../services/sell
 const { sendSellerApprovedEmail, sendSellerPayoutSentEmail } = require('../services/emailService');
 const { notifySellerPayoutSent } = require('../services/payoutNotification');
 const { sellerPayout } = require('../utils/payouts');
+const {
+  getPlatformFeePercent,
+  getOrders,
+  getPayouts,
+  getSoldAccounts,
+  getOverviewStats,
+} = require('../services/adminData');
 const { uploadImages } = require('../services/cloudflareService');
 const { logAction } = require('../services/auditLog');
 
@@ -48,6 +55,47 @@ async function loadOrder(orderId) {
   if (!snap.exists) return null;
   return { id: snap.id, ...snap.data() };
 }
+
+/**
+ * Shared data endpoints for the super admin Command Center.
+ *
+ * Every handler below calls the same services/adminData functions as the
+ * marketplace admin Control Centre, so Orders, Payouts, Sold Accounts and the
+ * Overview return identical figures and status labels in both dashboards.
+ * Reads run through the Admin SDK (no client security-rule or orderBy-field
+ * surprises), and permissions stay here at the super-admin boundary.
+ */
+router.get('/orders', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    return res.json(await getOrders(req.query));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/payouts', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    return res.json(await getPayouts());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/sold-accounts', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    return res.json(await getSoldAccounts());
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/overview', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    return res.json(await getOverviewStats());
+  } catch (err) {
+    return next(err);
+  }
+});
 
 /**
  * POST /api/admin/orders/:orderId/payout-paid
@@ -98,10 +146,11 @@ router.post('/orders/:orderId/payout-paid', verifyFirebaseToken, requireAdmin, a
           profile.phoneNumber || profile.sellerWhatsapp ||
           order.sellerPhone || '';
 
+        const feePercent = await getPlatformFeePercent();
         await notifySellerPayoutSent({
           uid: sellerId,
           orderId,
-          amount: sellerPayout(order.amount),
+          amount: sellerPayout(order.amount, feePercent),
           phoneNumber,
           sellerName:
             profile.displayName || profile.sellerDisplayName ||
@@ -356,9 +405,10 @@ router.get('/sellers/approved', verifyFirebaseToken, requireAdmin, async (req, r
 });
 
 const MARKETPLACE_ADMIN_CLAIM = 'marketplaceAdmin';
+const LEGACY_MARKETPLACE_ADMIN_ROLE = 'marketplace_admin';
 
 const hasMarketplaceAdminClaim = (claims = {}) =>
-  claims?.marketplaceAdmin === true || claims?.role === 'marketplace_admin';
+  claims?.marketplaceAdmin === true;
 
 /** Firestore Timestamp / Date / ISO string / epoch millis -> ISO string. */
 function isoDateOrNull(value) {
@@ -391,9 +441,21 @@ function marketplaceAdminPayload(authUser, profile = {}) {
     username: profile.username || '',
     email: authUser.email || '',
     photoURL: profile.photoURL || authUser.photoURL || null,
-    assignedAt: isoDateOrNull(claims.marketplaceAdminAssignedAt),
+    assignedAt:
+      isoDateOrNull(profile.marketplaceAdminAssignedAt) ||
+      isoDateOrNull(claims.marketplaceAdminAssignedAt),
     lastSignInAt: isoDateOrNull(authUser.metadata?.lastSignInTime),
   };
+}
+
+async function getAuthUserByIdOrEmail(uid, email) {
+  try {
+    if (uid) return await adminAuth.getUser(uid);
+    return await adminAuth.getUserByEmail(email);
+  } catch (err) {
+    if (err.code === 'auth/user-not-found') return null;
+    throw err;
+  }
 }
 
 /**
@@ -430,31 +492,27 @@ router.get('/marketplace-admins', verifyFirebaseToken, requireAdmin, async (req,
 
 /**
  * POST /api/admin/assign-marketplace-admin
- * Grants the marketplaceAdmin custom claim to an existing Firebase user.
+ * Grants the marketplaceAdmin custom claim to an existing registered Firebase
+ * user identified by { uid } or { email }. The super admin never sees or sets
+ * a password: the user signs in with their own eHub Market account.
  */
 router.post('/assign-marketplace-admin', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
   try {
-    const uid = String(req.body?.uid || '').trim();
-    if (!uid) {
-      return res.status(400).json({ success: false, error: 'A user id is required' });
+    const uidInput = String(req.body?.uid || '').trim();
+    const emailInput = String(req.body?.email || '').trim();
+    if (!uidInput && !emailInput) {
+      return res.status(400).json({ success: false, error: 'A user id or email is required' });
     }
 
-    let authUser;
-    try {
-      authUser = await adminAuth.getUser(uid);
-    } catch (err) {
-      if (err.code === 'auth/user-not-found') {
-        return res.status(404).json({ success: false, error: 'User not found' });
-      }
-      throw err;
+    const authUser = await getAuthUserByIdOrEmail(uidInput, emailInput);
+    if (!authUser) {
+      return res.status(404).json({ success: false, error: 'User not found' });
     }
+    const uid = authUser.uid;
 
     const userRef = adminDb.doc(`users/${uid}`);
-    const userSnap = await userRef.get();
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, error: 'User profile not found' });
-    }
-    const profile = userSnap.data();
+    const userSnap = await userRef.get().catch(() => null);
+    const profile = userSnap?.exists ? userSnap.data() : {};
 
     const existingClaims = authUser.customClaims || {};
     const assignedAt = Date.now();
@@ -463,17 +521,21 @@ router.post('/assign-marketplace-admin', verifyFirebaseToken, requireAdmin, asyn
       [MARKETPLACE_ADMIN_CLAIM]: true,
       marketplaceAdminAssignedAt: assignedAt,
     };
-    // Keep the role claim in step with the legacy JWT role name, but never
-    // overwrite an unrelated role another integration may rely on.
-    if (!nextClaims.role) nextClaims.role = 'marketplace_admin';
+    // Drop the role name used by the retired JWT system so only the custom
+    // claim can ever grant access.
+    if (nextClaims.role === LEGACY_MARKETPLACE_ADMIN_ROLE) delete nextClaims.role;
 
     await adminAuth.setCustomUserClaims(uid, nextClaims);
+    // Force a fresh sign-in so the new claim is picked up immediately.
+    await adminAuth.revokeRefreshTokens(uid);
 
     // The claim is the source of truth. Mirror the role onto the profile for
-    // auditability, but never fail the assignment if that write hiccups.
+    // auditability and Firestore consumers, but never fail the assignment if
+    // that write hiccups.
     try {
       await userRef.set(
         {
+          role: 'marketplaceAdmin',
           [MARKETPLACE_ADMIN_CLAIM]: true,
           marketplaceAdminAssignedAt: admin.firestore.FieldValue.serverTimestamp(),
           marketplaceAdminAssignedBy: req.user.uid,
@@ -488,7 +550,7 @@ router.post('/assign-marketplace-admin', verifyFirebaseToken, requireAdmin, asyn
 
     const admin = marketplaceAdminPayload(
       { ...authUser, customClaims: nextClaims },
-      profile
+      { ...profile, marketplaceAdminAssignedAt: assignedAt }
     );
 
     await logAction({
@@ -543,7 +605,7 @@ router.post('/revoke-marketplace-admin', verifyFirebaseToken, requireAdmin, asyn
     const nextClaims = { ...(authUser.customClaims || {}) };
     delete nextClaims[MARKETPLACE_ADMIN_CLAIM];
     delete nextClaims.marketplaceAdminAssignedAt;
-    if (nextClaims.role === 'marketplace_admin') delete nextClaims.role;
+    if (nextClaims.role === LEGACY_MARKETPLACE_ADMIN_ROLE) delete nextClaims.role;
 
     await adminAuth.setCustomUserClaims(uid, nextClaims);
     // A removed admin must not keep an active refresh token that can mint a
@@ -554,7 +616,8 @@ router.post('/revoke-marketplace-admin', verifyFirebaseToken, requireAdmin, asyn
     try {
       await adminDb.doc(`users/${uid}`).set(
         {
-          [MARKETPLACE_ADMIN_CLAIM]: false,
+          role: admin.firestore.FieldValue.delete(),
+          [MARKETPLACE_ADMIN_CLAIM]: admin.firestore.FieldValue.delete(),
           marketplaceAdminRevokedAt: admin.firestore.FieldValue.serverTimestamp(),
           marketplaceAdminRevokedBy: req.user.uid,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),

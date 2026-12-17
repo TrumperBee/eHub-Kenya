@@ -1,17 +1,24 @@
-// Single source of truth for the marketplace payout split (backend side).
+// Platform payout maths (backend side).
 //
-// Fee holiday: the platform currently deducts nothing, so sellers receive the
-// full sale amount. Public fee copy has been removed from the site — restore
-// 0.05 (and the copy in frontend/src/utils/payouts.js) when the holiday ends.
-const PLATFORM_FEE_RATE = 0;
+// The fee percentage is NOT hardcoded here: every caller reads the live value
+// from settings/platformFee.feePercent (via services/adminData.getPlatformFeePercent)
+// and passes it in. That keeps payouts, emails and dashboard figures in sync
+// whenever the super admin changes the setting.
 
 const toAmount = (amount) => {
   const n = Number(amount);
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-const platformFee = (amount) => Math.round(toAmount(amount) * PLATFORM_FEE_RATE);
+const normalizeFeePercent = (feePercent) => {
+  const n = Number(feePercent);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
 
-const sellerPayout = (amount) => toAmount(amount) - platformFee(amount);
+const platformFee = (amount, feePercent = 0) =>
+  Math.round(toAmount(amount) * (normalizeFeePercent(feePercent) / 100));
 
-module.exports = { PLATFORM_FEE_RATE, platformFee, sellerPayout };
+const sellerPayout = (amount, feePercent = 0) =>
+  toAmount(amount) - platformFee(amount, feePercent);
+
+module.exports = { normalizeFeePercent, platformFee, sellerPayout };

@@ -40,11 +40,15 @@ const TOOLTIP_PROPS = {
 };
 
 const STATUS_META = [
-  { status: 'pending_payment', label: 'Pending payment', color: '#9CA3AF' },
-  { status: 'awaiting_seller_delivery', label: 'Awaiting delivery', color: '#F97316' },
+  { status: 'pending_payment', label: 'Pending Payment', color: '#9CA3AF' },
+  { status: 'awaiting_seller_delivery', label: 'Awaiting Seller Delivery', color: '#F97316' },
+  { status: 'credentials_submitted', label: 'Account Details Submitted', color: '#8B5CF6' },
   { status: 'completed', label: 'Completed', color: '#16a34a' },
   { status: 'disputed', label: 'Disputed', color: '#dc2626' },
-  { status: 'payment_failed', label: 'Payment failed', color: 'rgba(220,38,38,0.5)' },
+  { status: 'payment_failed', label: 'Payment Failed', color: 'rgba(220,38,38,0.5)' },
+  { status: 'refunded', label: 'Refunded', color: '#6B7280' },
+  { status: 'expired', label: 'Expired', color: '#F87171' },
+  { status: 'cancelled', label: 'Cancelled', color: '#4B5563' },
 ];
 
 const FOOTER_HEIGHT = 104;

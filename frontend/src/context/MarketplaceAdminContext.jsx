@@ -1,100 +1,93 @@
 /* eslint-disable react-refresh/only-export-components -- context + hook live together */
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import {
-  getMAToken,
-  setMAToken,
-  clearMAToken,
-  getMAProfile,
-  loginMarketplaceAdmin,
-  createMarketplaceAdminSession,
-} from '../services/marketplaceAdminService';
 import { useAuth } from './AuthContext';
+import { ADMIN_EMAIL } from '../utils/constants';
 
 const MAContext = createContext(null);
 
+export function isSuperAdminEmail(email) {
+  return Boolean(ADMIN_EMAIL) && email === ADMIN_EMAIL;
+}
+
+/**
+ * A Control Centre session is simply the user's eHub Market Firebase session.
+ * Access is granted by the marketplaceAdmin custom claim; the super admin
+ * identity is allowed through so it can use the same dashboard.
+ */
+export async function checkMarketplaceAdminAccess(user, { forceRefresh = false } = {}) {
+  if (!user) return { allowed: false, claims: {} };
+  try {
+    const tokenResult = await user.getIdTokenResult(forceRefresh);
+    const claims = tokenResult?.claims || {};
+    const allowed = claims.marketplaceAdmin === true || isSuperAdminEmail(user.email);
+    return { allowed, claims };
+  } catch {
+    return { allowed: false, claims: {} };
+  }
+}
+
 export function MAProvider({ children }) {
-  const { currentUser, loading: authLoading } = useAuth();
+  const {
+    currentUser,
+    userProfile,
+    loading: authLoading,
+    logout: signOutUser,
+  } = useAuth();
   const [admin, setAdmin] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
 
-  const checkAuth = useCallback(async () => {
-    try {
-      // A live Control Centre session always wins.
-      const token = getMAToken();
-      if (token) {
-        try {
-          const { success, admin: profile } = await getMAProfile();
-          if (success) {
-            setAdmin(profile);
-            return;
-          }
-        } catch {
-          // Expired or revoked session: fall through to Firebase auth.
+  useEffect(() => {
+    if (authLoading) return undefined;
+
+    let active = true;
+
+    const resolve = async () => {
+      if (!currentUser) {
+        if (active) {
+          setAdmin(null);
+          setLoading(false);
         }
-        clearMAToken();
-      }
-
-      // Marketplace admins assigned from the super admin dashboard sign in
-      // with their normal eHub account. Exchange their Firebase ID token for a
-      // Control Centre session when the custom claim is present.
-      if (!currentUser) return;
-
-      const tokenResult = await currentUser.getIdTokenResult(true);
-      const claims = tokenResult.claims || {};
-      if (claims.marketplaceAdmin !== true && claims.role !== 'marketplace_admin') {
         return;
       }
 
-      const idToken = await currentUser.getIdToken();
-      const { success, token: sessionToken, admin: profile } =
-        await createMarketplaceAdminSession(idToken);
-      if (success) {
-        setMAToken(sessionToken);
-        setAdmin(profile);
+      if (active) setLoading(true);
+      const { allowed } = await checkMarketplaceAdminAccess(currentUser, { forceRefresh: true });
+
+      if (!active) return;
+
+      if (!allowed) {
+        setAdmin(null);
+        setLoading(false);
+        return;
       }
-    } catch {
-      clearMAToken();
-    } finally {
+
+      setAdmin({
+        adminId: currentUser.uid,
+        uid: currentUser.uid,
+        username: userProfile?.username || '',
+        displayName:
+          userProfile?.displayName || currentUser.displayName || userProfile?.username || '',
+        email: currentUser.email || '',
+        photoURL: userProfile?.photoURL || currentUser.photoURL || null,
+      });
       setLoading(false);
-    }
-  }, [currentUser]);
+    };
 
-  useEffect(() => {
-    if (authLoading) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- session bootstrap is intentional
-    checkAuth();
-  }, [authLoading, checkAuth]);
+    resolve();
 
-  const login = async (username, password) => {
-    setError(null);
-    try {
-      const { success, token, admin: profile, error: loginError } = await loginMarketplaceAdmin(username, password);
-      if (success) {
-        setMAToken(token);
-        setAdmin(profile);
-        return { success: true };
-      } else {
-        setError(loginError || 'Invalid username or password');
-        return { success: false, error: loginError || 'Invalid username or password' };
-      }
-    } catch (err) {
-      const msg = err?.response?.data?.error || 'Login failed. Please try again.';
-      setError(msg);
-      return { success: false, error: msg };
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, [authLoading, currentUser, userProfile]);
 
-  const logout = () => {
-    clearMAToken();
+  const logout = useCallback(async () => {
     setAdmin(null);
-  };
+    await signOutUser();
+  }, [signOutUser]);
 
   const value = {
     admin,
     loading,
-    error,
-    login,
     logout,
     isAuthenticated: !!admin,
   };

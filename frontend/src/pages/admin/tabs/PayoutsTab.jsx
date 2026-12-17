@@ -1,12 +1,9 @@
 import TableSkeleton from '../../../components/admin/TableSkeleton';
-import { useEffect, useRef, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../../services/firebase';
-import { getUserContact, mergeContactIntoProfile } from '../../../services/userContactService';
+import { useState } from 'react';
 import { markSellerPayoutPaid } from '../../../services/adminOrderService';
 import toast from 'react-hot-toast';
 import { formatKES, formatDate } from '../../../utils/formatters';
-import { PLATFORM_FEE_RATE, platformFee, sellerPayout, completedAtMs } from '../../../utils/payouts';
+import { completedAtMs } from '../../../utils/payouts';
 import {
   buildAdminSellerChatUrl,
   formatMpesaNumber,
@@ -17,8 +14,8 @@ import {
 } from '../../../utils/payoutContact';
 import { Banknote, CheckCircle2, Copy, Info, Loader2, MessageCircle, Wallet } from 'lucide-react';
 
-const buyerNameOf = (order, profile) =>
-  order.buyerDisplayName || profile?.displayName || profile?.username || '-';
+const buyerNameOf = (payout) =>
+  payout.buyerDisplayName || payout.buyerName || payout.buyerUsername || '-';
 
 function Stat({ label, value, tone = 'blue' }) {
   const tones = {
@@ -38,68 +35,68 @@ function Stat({ label, value, tone = 'blue' }) {
   );
 }
 
-export default function PayoutsTab({ orders = [], loading = false }) {
-  const [profiles, setProfiles] = useState({});
-  const [payingId, setPayingId] = useState(null);
-  const requested = useRef(new Set());
+const netOf = (payout, fallbackFeePercent = 0) => {
+  const recorded = Number(payout.payoutAmount);
+  if (Number.isFinite(recorded) && recorded >= 0 && payout.payoutAmount !== undefined) {
+    return recorded;
+  }
+  const amount = Number(payout.amount) || 0;
+  const fee = Number(payout.platformFee ?? payout.fee);
+  if (Number.isFinite(fee)) return Math.max(0, amount - fee);
+  const percent = Number(payout.platformFeePercent ?? fallbackFeePercent) || 0;
+  return Math.max(0, amount - Math.round(amount * (percent / 100)));
+};
 
-  const pendingOrders = orders
-    .filter((order) => order.sellerPaid !== true)
+const feeOf = (payout, fallbackFeePercent = 0) => {
+  const recorded = Number(payout.platformFee ?? payout.fee);
+  if (Number.isFinite(recorded) && payout.platformFee !== undefined) return recorded;
+  if (Number.isFinite(recorded) && payout.fee !== undefined) return recorded;
+  const amount = Number(payout.amount) || 0;
+  const percent = Number(payout.platformFeePercent ?? fallbackFeePercent) || 0;
+  return Math.round(amount * (percent / 100));
+};
+
+export default function PayoutsTab({ data, loading = false, onRefresh }) {
+  const [payingId, setPayingId] = useState(null);
+
+  const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
+  const pendingOrders = payouts
+    .slice()
     .sort((a, b) => completedAtMs(a) - completedAtMs(b));
 
-  // Pull the buyer/seller profiles once per uid so each payout card can show
-  // the real name and the seller's M-Pesa number.
-  useEffect(() => {
-    const ids = new Set();
-    pendingOrders.forEach((order) => {
-      if (order.sellerId) ids.add(order.sellerId);
-      if (order.buyerId) ids.add(order.buyerId);
-    });
-    const missing = [...ids].filter((id) => !requested.current.has(id));
-    if (missing.length === 0) return undefined;
-
-    let active = true;
-    missing.forEach((id) => requested.current.add(id));
-
-    Promise.all(
-      missing.map(async (id) => {
-        try {
-          // SECURITY: payout phone lives in the owner/admin-only private
-          // contact document, so it is fetched separately and merged here.
-          const [snap, contact] = await Promise.all([
-            getDoc(doc(db, 'users', id)),
-            getUserContact(id),
-          ]);
-          return [id, mergeContactIntoProfile(snap.exists() ? snap.data() : {}, contact)];
-        } catch {
-          return [id, {}];
-        }
-      })
-    ).then((entries) => {
-      if (active) setProfiles((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [pendingOrders]);
-
-  const totalPending = pendingOrders.reduce(
-    (sum, order) => sum + sellerPayout(order.amount),
+  const feePercent = Math.max(0, Number(data?.platformFeePercent) || 0);
+  const pendingCount = Number.isFinite(Number(data?.count)) ? Number(data.count) : pendingOrders.length;
+  const totalPending = Number.isFinite(Number(data?.totalPending))
+    ? Number(data.totalPending)
+    : pendingOrders.reduce((sum, payout) => sum + netOf(payout, feePercent), 0);
+  const totalFees = Number.isFinite(Number(data?.totalFees))
+    ? Number(data.totalFees)
+    : pendingOrders.reduce((sum, payout) => sum + feeOf(payout, feePercent), 0);
+  const totalSaleValue = pendingOrders.reduce(
+    (sum, payout) => sum + (Number(payout.amount) || 0),
     0
   );
-  const sellerCount = new Set(pendingOrders.map((order) => order.sellerId).filter(Boolean)).size;
+  const sellerCount = new Set(
+    pendingOrders.map((payout) => payout.sellerId).filter(Boolean)
+  ).size;
 
-  const handleMarkPaid = async (order) => {
-    setPayingId(order.id);
+  const showSkeleton = loading && !data;
+
+  const handleMarkPaid = async (payout) => {
+    setPayingId(payout.id);
     try {
       // SECURITY: order writes are backend-only (Admin SDK); the browser can
       // no longer set sellerPaid directly.
-      await markSellerPayoutPaid(order.id);
-      const profile = profiles[order.sellerId];
+      await markSellerPayoutPaid(payout.id);
+      const sellerName = sellerDisplayNameOf(payout);
+      const resolvedName =
+        sellerName === 'Seller'
+          ? payout.sellerName || payout.sellerUsername || sellerName
+          : sellerName;
       toast.success(
-        `Marked ${formatKES(sellerPayout(order.amount))} to ${sellerDisplayNameOf(order, profile)} as paid.`
+        `Marked ${formatKES(netOf(payout, feePercent))} to ${resolvedName} as paid.`
       );
+      await onRefresh?.();
     } catch (err) {
       console.error('Mark seller paid error:', err);
       toast.error('Failed to mark this order as paid');
@@ -128,11 +125,13 @@ export default function PayoutsTab({ orders = [], loading = false }) {
                 Total pending payouts
               </p>
               <p className="font-heading text-3xl font-bold text-konami-text mt-1 break-words">
-                {formatKES(totalPending)}
+                {showSkeleton ? '...' : formatKES(totalPending)}
               </p>
               <p className="text-xs text-konami-text-muted mt-1">
-                {pendingOrders.length} completed {pendingOrders.length === 1 ? 'sale' : 'sales'} waiting
-                {sellerCount > 0 ? ` across ${sellerCount} ${sellerCount === 1 ? 'seller' : 'sellers'}` : ''}.
+                {showSkeleton
+                  ? 'Loading payouts from the shared admin service...'
+                  : `${pendingCount} completed ${pendingCount === 1 ? 'sale' : 'sales'} waiting
+                ${sellerCount > 0 ? ` across ${sellerCount} ${sellerCount === 1 ? 'seller' : 'sellers'}` : ''}.`}
               </p>
             </div>
             <span
@@ -144,22 +143,22 @@ export default function PayoutsTab({ orders = [], loading = false }) {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mt-5 pt-4 border-t border-konami-mid-gray">
-            <Stat label="Sale value" value={formatKES(pendingOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0))} />
+            <Stat label="Sale value" value={showSkeleton ? '...' : formatKES(totalSaleValue)} />
             <Stat
-              label={PLATFORM_FEE_RATE > 0 ? `Platform fee (${Math.round(PLATFORM_FEE_RATE * 100)}%)` : 'Platform fee'}
-              value={formatKES(pendingOrders.reduce((s, o) => s + platformFee(o.amount), 0))}
+              label={feePercent > 0 ? `Platform fee (${feePercent}%)` : 'Platform fee'}
+              value={showSkeleton ? '...' : formatKES(totalFees)}
               tone="gold"
             />
-            <Stat label="To send sellers" value={formatKES(totalPending)} tone="green" />
+            <Stat label="To send sellers" value={showSkeleton ? '...' : formatKES(totalPending)} tone="green" />
           </div>
         </div>
 
         <div className="rounded-xl p-5 flex gap-3 h-full" style={{ background: '#FFFBEB', border: '1px solid #FDE68A' }}>
           <Info size={18} className="shrink-0 mt-0.5" style={{ color: '#B45309' }} />
           <p className="text-sm leading-relaxed" style={{ color: '#92400E' }}>
-            {PLATFORM_FEE_RATE > 0 ? (
+            {feePercent > 0 ? (
               <>
-                <span className="font-semibold">Platform fee is {Math.round(PLATFORM_FEE_RATE * 100)}% of each sale.</span>{' '}
+                <span className="font-semibold">Platform fee is {feePercent}% of each sale.</span>{' '}
                 This covers ZetuPay transaction tokens and platform maintenance. Deduct before sending
                 to seller.
               </>
@@ -173,7 +172,7 @@ export default function PayoutsTab({ orders = [], loading = false }) {
         </div>
       </div>
 
-      {loading ? (
+      {showSkeleton ? (
         <TableSkeleton />
       ) : pendingOrders.length === 0 ? (
         <div className="bg-white border border-konami-mid-gray rounded-xl text-center py-14">
@@ -185,36 +184,38 @@ export default function PayoutsTab({ orders = [], loading = false }) {
         </div>
       ) : (
         <div className="space-y-4">
-          {pendingOrders.map((order) => {
-            const sellerProfile = profiles[order.sellerId];
-            const buyerProfile = profiles[order.buyerId];
-            const mpesaPhone = payoutPhoneOf(order, sellerProfile);
-            const sellerName = sellerDisplayNameOf(order, sellerProfile);
-            const username = sellerUsernameOf(sellerProfile);
+          {pendingOrders.map((payout) => {
+            const mpesaPhone = payoutPhoneOf(payout, null);
+            const rawSellerName = sellerDisplayNameOf(payout);
+            const sellerName =
+              rawSellerName === 'Seller'
+                ? payout.sellerName || payout.sellerUsername || rawSellerName
+                : rawSellerName;
+            const username = sellerUsernameOf(payout);
             const chatUrl = buildAdminSellerChatUrl({
-              phone: sellerChatPhoneOf(order, sellerProfile),
-              orderId: order.id,
+              phone: sellerChatPhoneOf(payout, null),
+              orderId: payout.id,
             });
-            const fee = platformFee(order.amount);
-            const payout = sellerPayout(order.amount);
-            const isPaying = payingId === order.id;
+            const fee = feeOf(payout, feePercent);
+            const payoutAmount = netOf(payout, feePercent);
+            const isPaying = payingId === payout.id;
 
             return (
-              <article key={order.id} className="rounded-xl border border-konami-mid-gray bg-white p-4 sm:p-5">
+              <article key={payout.id} className="rounded-xl border border-konami-mid-gray bg-white p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-konami-mid-gray pb-3">
                   <div className="min-w-0">
                     <p className="font-heading text-sm font-bold text-konami-text break-words">
-                      {order.listingTitle || 'Listing'}
+                      {payout.listingTitle || 'Listing'}
                     </p>
                     <p className="text-[11px] font-mono text-konami-text-muted mt-0.5">
-                      #{String(order.id).slice(0, 8).toUpperCase()} ·{' '}
-                      {formatDate(order.completedAt || order.resolvedAt || order.updatedAt || order.createdAt)}
+                      #{String(payout.shortId || payout.id).slice(0, 8).toUpperCase()} ·{' '}
+                      {formatDate(payout.completedAt || payout.resolvedAt || payout.updatedAt || payout.createdAt || payout.requestedAt)}
                     </p>
                   </div>
                   <p className="text-xs text-konami-text-muted">
                     Buyer:{' '}
                     <span className="font-semibold text-konami-text-dim">
-                      {buyerNameOf(order, buyerProfile)}
+                      {buyerNameOf(payout)}
                     </span>
                   </p>
                 </div>
@@ -274,13 +275,13 @@ export default function PayoutsTab({ orders = [], loading = false }) {
                     <div className="flex items-center justify-between gap-3 text-sm">
                       <span className="text-konami-text-muted">Sale amount</span>
                       <span className="font-semibold text-konami-text whitespace-nowrap">
-                        {formatKES(order.amount)}
+                        {formatKES(payout.amount)}
                       </span>
                     </div>
-                    {PLATFORM_FEE_RATE > 0 && (
+                    {feePercent > 0 && (
                       <div className="flex items-center justify-between gap-3 text-sm mt-2">
                         <span className="text-konami-text-muted">
-                          Platform fee ({Math.round(PLATFORM_FEE_RATE * 100)}%)
+                          Platform fee ({payout.platformFeePercent ?? feePercent}%)
                         </span>
                         <span className="font-semibold text-konami-gold whitespace-nowrap">
                           -{formatKES(fee)}
@@ -294,17 +295,17 @@ export default function PayoutsTab({ orders = [], loading = false }) {
                           Pay seller
                         </p>
                         <p className="font-heading text-2xl sm:text-3xl font-extrabold text-green-700 mt-0.5">
-                          {formatKES(payout)}
+                          {formatKES(payoutAmount)}
                         </p>
                         <p className="text-[11px] text-konami-text-muted mt-1">
-                          {PLATFORM_FEE_RATE > 0
-                            ? `Sale amount minus ${Math.round(PLATFORM_FEE_RATE * 100)}% platform fee.`
+                          {feePercent > 0
+                            ? `Sale amount minus ${payout.platformFeePercent ?? feePercent}% platform fee.`
                             : 'No platform fee — send the full sale amount.'}
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleMarkPaid(order)}
+                        onClick={() => handleMarkPaid(payout)}
                         disabled={isPaying}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold uppercase tracking-wide rounded-lg text-white transition-colors disabled:opacity-60 whitespace-nowrap"
                         style={{ background: '#16A34A' }}
