@@ -13,6 +13,7 @@ const {
   processFailedPayment,
 } = require('../services/paymentOutcomeService');
 const { getEATDateString } = require('../utils/fridayDropScheduler');
+const { snapshotFromListing } = require('../services/listingSnapshot');
 
 /**
  * A live Friday Drop (approved, bound to today's EAT date) overrides the price
@@ -149,8 +150,7 @@ async function initiateStkPushPayment(req, res) {
         sellerPhone: sellerContact.phoneNumber || '',
         sellerWhatsapp: sellerContact.whatsappNumber || sellerContact.sellerWhatsapp || '',
         listingId,
-        listingTitle: data.title,
-        listingTier: data.tier,
+        ...snapshotFromListing(data),
         amount: amountToCharge,
         currency: 'KES',
         phone: normalizedPhone,

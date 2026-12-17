@@ -8,6 +8,7 @@ const {
 } = require('../services/emailService');
 const { reconcileAsync } = require('../services/statsRecoService');
 const { canonicalStatus, assertValidTransition } = require('../services/orderStateMachine');
+const { snapshotFromListing } = require('../services/listingSnapshot');
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'ochiengv250@gmail.com';
 
@@ -121,8 +122,7 @@ try {
       sellerId: listing.sellerId,
       sellerDisplayName: listing.sellerDisplayName || 'Seller',
       listingId,
-      listingTitle: listing.title,
-      listingTier: listing.tier,
+      ...snapshotFromListing(listing),
       amount: chargeablePrice,
       paymentProvider: 'paystack',
       paymentReference: reference,

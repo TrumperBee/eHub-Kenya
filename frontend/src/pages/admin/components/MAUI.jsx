@@ -202,6 +202,13 @@ const ICONS = {
       <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" />
     </>
   ),
+  receipt: (
+    <>
+      <path d="M4 3h16v18l-3-2-3 2-2-2-2 2-3-2-3 2V3Z" />
+      <path d="M8 8h8" />
+      <path d="M8 12h5" />
+    </>
+  ),
   download: (
     <>
       <path d="M12 3v12" />

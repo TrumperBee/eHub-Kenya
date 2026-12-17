@@ -14,12 +14,19 @@ import DeveloperSettingsTab from './tabs/DeveloperSettingsTab';
 import AnalyticsTab from './tabs/AnalyticsTab';
 import MarketplaceAdminsTab from './tabs/MarketplaceAdminsTab';
 import AuditLogTab from './tabs/AuditLogTab';
+import SoldAccountsTab from './components/SoldAccountsTab';
 import { BACKEND_URL } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
 import { useAuth } from '../../context/AuthContext';
 import useOpenDisputeCount from '../../hooks/useOpenDisputeCount';
 import { uploadListingImages } from '../../services/paymentService';
-import { getAdminOverview, getAdminPayouts } from '../../services/adminDataService';
+import {
+  getAdminOverview,
+  getAdminPayouts,
+  getAdminSoldAccounts,
+  getAdminOrderDetail,
+  sendAdminBuyerMessage,
+} from '../../services/adminDataService';
 import {
   BarChart3,
   Banknote,
@@ -28,6 +35,7 @@ import {
   RefreshCw,
   Scale,
   Settings,
+  ShoppingBag,
   ShoppingCart,
   UserCheck,
   Users,
@@ -46,6 +54,7 @@ const TABS = [
   { id: 'sellers', label: 'Sellers', icon: UserCheck },
   { id: 'listings', label: 'Listings', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingCart },
+  { id: 'sold-accounts', label: 'Sold Accounts', icon: ShoppingBag },
   { id: 'disputes', label: 'Disputes', icon: Scale },
   { id: 'drops', label: 'Friday Drops', icon: Flame },
   { id: 'upload', label: 'Upload Account', icon: Upload },
@@ -686,6 +695,13 @@ export default function AdminDashboardPage() {
           {tab === 'sellers' && <AdminApplicationsPage embedded />}
           {tab === 'listings' && <AdminListingsPage embedded />}
           {tab === 'orders' && <AdminOrdersPage embedded />}
+          {tab === 'sold-accounts' && (
+            <SoldAccountsTab
+              fetchAccounts={getAdminSoldAccounts}
+              messageBuyer={sendAdminBuyerMessage}
+              fetchOrderDetail={getAdminOrderDetail}
+            />
+          )}
           {tab === 'disputes' && <AdminDisputesPage embedded />}
           {tab === 'drops' && <AdminFridayDropsPage embedded />}
           {tab === 'upload' && <UploadAccountTab />}

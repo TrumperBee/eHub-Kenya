@@ -1,6 +1,19 @@
 const { admin, adminDb } = require('./firebaseAdmin');
 const { canonicalStatus } = require('./orderStateMachine');
 const { platformFee } = require('../utils/payouts');
+const {
+  SOLD_ACCOUNT_FILTERS,
+  SOLD_ACCOUNT_ORDER_STAGES,
+  STAGE_LABELS,
+  normalizeSoldAccountFilter,
+  isSoldAccountOrder,
+  deriveSoldAccountStage,
+  isCredentialsSubmitted,
+  soldAccountWaitInfo,
+  accountMatchesFilter,
+  accountMatchesSearch,
+  buildSoldAccountCounts,
+} = require('./soldAccountHelpers');
 
 /**
  * SHARED ADMIN DATA SOURCE
@@ -278,6 +291,8 @@ function decorateOrder(docId, raw = {}, context = {}) {
     sellerId: raw.sellerId || '',
     listingId: raw.listingId || '',
     listingTitle: raw.listingTitle || '',
+    listingDescription: raw.listingDescription || '',
+    listingPhotos: Array.isArray(raw.listingPhotos) ? raw.listingPhotos : [],
     buyerUsername,
     sellerUsername,
     buyerDisplayName,
@@ -286,6 +301,11 @@ function decorateOrder(docId, raw = {}, context = {}) {
     sellerName,
     buyerPhone,
     sellerPhone,
+    sellerWhatsapp:
+      raw.sellerWhatsapp ||
+      sellerContact.whatsappNumber ||
+      sellerContact.sellerWhatsapp ||
+      '',
     buyerEmail,
     sellerEmail,
     amount,
@@ -325,6 +345,7 @@ function decorateOrder(docId, raw = {}, context = {}) {
     updatedAt: isoDateOrNull(raw.updatedAt),
     verificationStartedAt: isoDateOrNull(raw.verificationStartedAt),
     verificationDeadline: isoDateOrNull(raw.verificationDeadline),
+    disputedAt: isoDateOrNull(raw.disputedAt || raw.disputeRaisedAt),
     // Sort keys are stripped before returning from route responses.
     _createdMs: createdMsOf(raw),
     _completedMs: completedMsOf(raw),
@@ -493,86 +514,324 @@ async function getPayouts() {
   };
 }
 
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function firstNumber(...values) {
+  for (const value of values) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+function photoList(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((photo) => typeof photo === 'string' && photo.trim())
+    .map((photo) => photo.trim())
+    .slice(0, 5);
+}
+
 /**
- * Sold accounts = listings that reached status 'sold', enriched with the
- * seller profile and the completed order that sold them. Shared by both
- * dashboards so the sold-account figures and labels match.
+ * Sold accounts = paid orders (waiting for delivery, credentials submitted,
+ * buyer verifying, completed or disputed) enriched with the listing snapshot
+ * stored on the order, falling back to the live listing document. A listing
+ * that is marked sold without a paid order row is still returned so legacy
+ * data cannot disappear.
+ *
+ * Both dashboards call this one function (via /api/admin/sold-accounts and
+ * /api/marketplace-admin/sold-accounts), so the cards and figures match.
+ * Credential values are never included here - only a submitted yes/no flag.
+ *
+ * filters: { filter? | stage? | status?, search? }
  */
-async function getSoldAccounts() {
-  const [listingsSnap, ordersSnap, feePercent] = await Promise.all([
-    adminDb.collection('listings').where('status', '==', 'sold').get(),
+async function getSoldAccounts(filters = {}) {
+  const nowMs = Date.now();
+  const [ordersSnap, listingsSnap, feePercent] = await Promise.all([
     adminDb.collection('orders').get(),
+    adminDb.collection('listings').get(),
     getPlatformFeePercent(),
   ]);
 
-  const completedOrdersByListing = new Map();
+  const listingsById = new Map();
+  listingsSnap.docs.forEach((doc) => listingsById.set(doc.id, doc.data() || {}));
+
+  // Latest paid order per listing; orders without a listingId stay standalone.
+  const paidOrderByListing = new Map();
+  const refundedListingIds = new Set();
+  const standalonePaidOrders = [];
   ordersSnap.docs.forEach((doc) => {
     const raw = doc.data() || {};
-    if (canonicalOrderStatus(raw.status) !== 'completed') return;
-    if (!raw.listingId) return;
-    const ms = completedMsOf(raw);
-    const existing = completedOrdersByListing.get(raw.listingId);
-    if (!existing || ms > existing.ms) {
-      completedOrdersByListing.set(raw.listingId, { ms, id: doc.id, raw });
+    const orderStatus = canonicalOrderStatus(raw.status);
+    if (orderStatus === 'refunded' && raw.listingId) {
+      refundedListingIds.add(raw.listingId);
+      return;
+    }
+    if (!isSoldAccountOrder(raw, orderStatus)) return;
+    const ms = createdMsOf(raw);
+    const entry = { id: doc.id, raw, orderStatus, ms };
+    if (raw.listingId) {
+      const existing = paidOrderByListing.get(raw.listingId);
+      if (!existing || ms > existing.ms) paidOrderByListing.set(raw.listingId, entry);
+    } else {
+      standalonePaidOrders.push(entry);
     }
   });
 
-  const sellersSnap = await adminDb.collection('users').get();
-  const profiles = new Map();
-  sellersSnap.docs.forEach((doc) => profiles.set(doc.id, doc.data() || {}));
+  const entries = [];
+  paidOrderByListing.forEach((orderEntry, listingId) => {
+    entries.push({ listingId, orderEntry, listing: listingsById.get(listingId) || null });
+  });
+  standalonePaidOrders.forEach((orderEntry) => {
+    entries.push({ listingId: '', orderEntry, listing: null });
+  });
+  listingsSnap.docs.forEach((doc) => {
+    const listing = doc.data() || {};
+    if (listing.status !== 'sold') return;
+    if (paidOrderByListing.has(doc.id)) return;
+    // A refunded sale is reversed even if the listing document still says sold.
+    if (refundedListingIds.has(doc.id)) return;
+    entries.push({ listingId: doc.id, orderEntry: null, listing });
+  });
 
-  const accounts = listingsSnap.docs.map((doc) => {
-    const raw = doc.data() || {};
-    const seller = profiles.get(raw.sellerId) || {};
-    const orderEntry = completedOrdersByListing.get(doc.id) || null;
-    const orderRaw = orderEntry?.raw || {};
-    const price = Number(raw.price) || 0;
-    const saleAmount = Number(orderRaw.amount) || price;
+  const uids = [];
+  entries.forEach(({ listingId, orderEntry, listing }) => {
+    if (orderEntry?.raw?.buyerId) uids.push(orderEntry.raw.buyerId);
+    if (orderEntry?.raw?.sellerId) uids.push(orderEntry.raw.sellerId);
+    if (listing?.sellerId) uids.push(listing.sellerId);
+    if (listingId) {
+      const order = orderEntry?.raw || {};
+      if (!order.buyerId && listing?.soldTo) uids.push(listing.soldTo);
+    }
+  });
+  const { profiles, contacts } = await loadUserDirectory(uids);
+
+  const allAccounts = entries.map(({ listingId, orderEntry, listing }) => {
+    const listingData = listing || {};
+    const order = orderEntry?.raw || {};
+    const orderId = orderEntry?.id || '';
+    const orderStatus = orderEntry?.orderStatus || '';
+
+    // Snapshot on the order wins; live listing fills gaps for older orders.
+    const title = firstText(order.listingTitle, listingData.title);
+    const description = firstText(order.listingDescription, listingData.description);
+    const orderPhotos = photoList(order.listingPhotos);
+    const photos = orderPhotos.length ? orderPhotos : photoList(listingData.photos);
+    const price = firstNumber(order.listingPrice, listingData.price);
+    const tier = firstText(order.listingTier, listingData.tier);
+    const platform = firstText(order.listingPlatform, listingData.platform);
+    const division = firstText(order.listingDivision, listingData.division);
+    const level = firstText(
+      order.listingLevel,
+      listingData.level,
+      listingData.overallRating
+    );
+    const goldCoins = firstNumber(order.listingGoldCoins, listingData.goldCoins);
+    const gp = firstNumber(order.listingGp, listingData.gp);
+    const featuredPlayers = Array.isArray(order.listingFeaturedPlayers) &&
+      order.listingFeaturedPlayers.length
+      ? order.listingFeaturedPlayers
+      : Array.isArray(listingData.featuredPlayers)
+        ? listingData.featuredPlayers
+        : [];
+
+    const sellerId = firstText(listingData.sellerId, order.sellerId);
+    const buyerId = firstText(order.buyerId, listingData.soldTo);
+    const sellerProfile = profiles.get(sellerId) || {};
+    const sellerContact = contacts.get(sellerId) || {};
+    const buyerProfile = profiles.get(buyerId) || {};
+    const buyerContact = contacts.get(buyerId) || {};
+
+    const sellerUsername = firstText(
+      listingData.sellerUsername,
+      order.sellerUsername,
+      sellerProfile.username,
+      sellerProfile.displayName
+    );
+    const sellerName = firstText(
+      listingData.sellerDisplayName,
+      listingData.sellerName,
+      order.sellerDisplayName,
+      sellerProfile.displayName,
+      sellerProfile.username,
+      sellerUsername
+    );
+    const sellerPhone = firstText(
+      order.sellerPhone,
+      sellerContact.phoneNumber,
+      sellerContact.whatsappNumber,
+      sellerProfile.phoneNumber,
+      sellerProfile.sellerPhone
+    );
+    const sellerWhatsapp = firstText(
+      order.sellerWhatsapp,
+      sellerContact.whatsappNumber,
+      sellerContact.sellerWhatsapp,
+      sellerPhone
+    );
+    const sellerTier = firstText(
+      order.sellerTier,
+      listingData.sellerTier,
+      sellerProfile.sellerTier
+    );
+
+    const buyerUsername = firstText(
+      order.buyerUsername,
+      buyerProfile.username,
+      buyerProfile.displayName,
+      order.buyerDisplayName
+    );
+    const buyerName = firstText(
+      order.buyerDisplayName,
+      buyerProfile.displayName,
+      buyerProfile.username,
+      buyerUsername
+    );
+    const buyerPhone = firstText(
+      order.buyerPhone,
+      buyerContact.phoneNumber,
+      buyerContact.whatsappNumber,
+      buyerProfile.phoneNumber
+    );
+
+    const saleAmount = firstNumber(order.amount, order.paidAmount, price);
     const fee = calculateFee(saleAmount, feePercent);
+
+    const stage = deriveSoldAccountStage(orderStatus, order);
+    const credentialsSubmitted = isCredentialsSubmitted(orderStatus, order);
+    const waitingForCredentials = stage === 'waiting_delivery' && !credentialsSubmitted;
+
+    const paidMs =
+      timestampMs(order.paidAt) ||
+      timestampMs(order.createdAt) ||
+      timestampMs(listingData.soldAt) ||
+      timestampMs(listingData.createdAt) ||
+      0;
+    const { hoursSincePayment, warning } = soldAccountWaitInfo({
+      paidAtMs: paidMs,
+      nowMs,
+      waitingForCredentials,
+    });
+
+    const soldAtIso =
+      isoDateOrNull(listingData.soldAt) ||
+      isoDateOrNull(order.paidAt) ||
+      isoDateOrNull(order.completedAt) ||
+      isoDateOrNull(listingData.createdAt) ||
+      null;
+
     return {
-      id: doc.id,
-      listingId: doc.id,
-      orderId: orderEntry?.id || '',
-      shortId: orderEntry ? String(orderEntry.id).slice(0, 8).toUpperCase() : '',
-      title: raw.title || '',
-      sellerId: raw.sellerId || '',
-      sellerName:
-        raw.sellerName ||
-        raw.sellerDisplayName ||
-        seller.displayName ||
-        seller.username ||
-        '',
-      sellerUsername: raw.sellerUsername || seller.username || '',
-      tier: raw.tier || '',
-      platform: raw.platform || '',
+      id: listingId || orderId,
+      listingId: listingId || '',
+      orderId,
+      shortId: orderId ? String(orderId).slice(0, 8).toUpperCase() : '',
+      title,
+      description,
+      photos,
+      division,
+      level,
+      tier,
+      platform,
+      goldCoins,
+      gp,
+      featuredPlayersCount: featuredPlayers.length,
       price,
       saleAmount,
       fee,
       platformFee: fee,
       platformFeePercent: feePercent,
-      buyerId: orderRaw.buyerId || raw.soldTo || '',
-      buyerName: orderRaw.buyerDisplayName || orderRaw.buyerUsername || '',
+      sellerId,
+      sellerName,
+      sellerUsername,
+      sellerPhone,
+      sellerWhatsapp,
+      sellerTier,
+      buyerId,
+      buyerName,
+      buyerUsername,
+      buyerPhone,
+      // Sale stage from the order lifecycle. `status`/`statusLabel` keep the
+      // original "sold" shape for older consumers of this endpoint.
       status: 'sold',
       statusLabel: statusLabel('sold') || 'Sold',
-      soldAt:
-        isoDateOrNull(raw.soldAt) ||
-        isoDateOrNull(orderRaw.completedAt) ||
-        isoDateOrNull(orderRaw.resolvedAt) ||
-        null,
-      completedAt: isoDateOrNull(orderRaw.completedAt),
-      createdAt: isoDateOrNull(raw.createdAt),
+      orderStatus,
+      orderStatusLabel: orderStatus ? statusLabel(orderStatus) : '',
+      stage,
+      stageLabel: STAGE_LABELS[stage] || stageLabel(orderStatus),
+      paymentConfirmed: Boolean(orderId),
+      credentialsSubmitted,
+      credentialsSubmittedAt: isoDateOrNull(order.credentialsSubmittedAt),
+      waitingForCredentials,
+      buyerVerifying: stage === 'verifying',
+      verificationStartedAt: isoDateOrNull(order.verificationStartedAt),
+      completed: stage === 'completed',
+      completedAt: isoDateOrNull(order.completedAt),
+      disputed: stage === 'disputed',
+      disputeStatus: order.disputeStatus || '',
+      disputeReason: order.disputeReason || '',
+      paidAt: isoDateOrNull(order.paidAt),
+      hoursSincePayment,
+      warning,
+      soldAt: soldAtIso,
+      createdAt: isoDateOrNull(order.createdAt) || isoDateOrNull(listingData.createdAt),
+      _sortMs:
+        paidMs ||
+        timestampMs(order.completedAt) ||
+        timestampMs(listingData.createdAt) ||
+        0,
     };
   });
 
-  accounts.sort((a, b) => timestampMs(b.soldAt) - timestampMs(a.soldAt));
+  allAccounts.sort((a, b) => b._sortMs - a._sortMs);
+
+  const counts = buildSoldAccountCounts(allAccounts);
+  const activeFilter = normalizeSoldAccountFilter(
+    filters.filter ?? filters.stage ?? filters.status
+  );
+  const search = String(filters.search || '').trim().toLowerCase();
+
+  let result = allAccounts.filter((account) => accountMatchesFilter(account, activeFilter));
+  if (search) {
+    result = result.filter((account) => accountMatchesSearch(account, search));
+  }
+
+  const sumSale = (list) => list.reduce((sum, account) => sum + account.saleAmount, 0);
 
   return {
     success: true,
-    accounts,
-    count: accounts.length,
-    totalValue: accounts.reduce((sum, account) => sum + account.saleAmount, 0),
+    accounts: result.map(({ _sortMs, ...account }) => account),
+    count: allAccounts.length,
+    total: result.length,
+    totalValue: sumSale(result),
+    allTotalValue: sumSale(allAccounts),
+    counts,
+    activeFilter,
+    search,
+    filters: SOLD_ACCOUNT_FILTERS,
     platformFeePercent: feePercent,
   };
+}
+
+/**
+ * Full order detail for the admin "Open order" action. Admin-only routes call
+ * this after their own authentication; it is the only Sold Accounts path that
+ * includes submitted credentials (and only when the caller opens the order).
+ */
+async function getOrderById(orderId) {
+  if (!orderId) return null;
+  const snap = await adminDb.collection('orders').doc(String(orderId)).get();
+  if (!snap.exists) return null;
+  const raw = snap.data() || {};
+  const [feePercent, { profiles, contacts }] = await Promise.all([
+    getPlatformFeePercent(),
+    loadUserDirectory([raw.buyerId, raw.sellerId].filter(Boolean)),
+  ]);
+  return stripInternal(decorateOrder(snap.id, raw, { feePercent, profiles, contacts }));
 }
 
 function relativeTime(date) {
@@ -920,5 +1179,6 @@ module.exports = {
   getOrders,
   getPayouts,
   getSoldAccounts,
+  getOrderById,
   getOverviewStats,
 };

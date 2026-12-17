@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: 'home', href: DASHBOARD_ROOT },
   { id: 'sellers', label: 'Sellers', icon: 'users', href: `${DASHBOARD_ROOT}/sellers` },
   { id: 'orders', label: 'Orders', icon: 'cart', href: `${DASHBOARD_ROOT}/orders` },
+  { id: 'sold-accounts', label: 'Sold Accounts', icon: 'receipt', href: `${DASHBOARD_ROOT}/sold-accounts` },
   { id: 'payouts', label: 'Payouts', icon: 'wallet', href: `${DASHBOARD_ROOT}/payouts` },
   { id: 'listings', label: 'Listings', icon: 'package', href: `${DASHBOARD_ROOT}/listings` },
 ];
@@ -399,7 +400,7 @@ export default function MarketplaceAdminLayout() {
         }}
         aria-label="Dashboard sections"
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-6">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -407,17 +408,17 @@ export default function MarketplaceAdminLayout() {
                 key={item.id}
                 type="button"
                 onClick={() => goTo(item.href)}
-                className="flex flex-col items-center justify-center gap-1 transition-colors"
-                style={{ height: 56, color: isActive ? T.blue : 'rgba(255,255,255,0.4)' }}
+                className="flex flex-col items-center justify-center gap-1 px-0.5 text-center transition-colors"
+                style={{ minHeight: 60, paddingTop: 6, paddingBottom: 6, color: isActive ? T.blue : 'rgba(255,255,255,0.4)' }}
                 aria-current={isActive ? 'page' : undefined}
               >
                 <Icon
                   name={item.icon}
-                  size={21}
+                  size={20}
                   strokeWidth={isActive ? 2.4 : 2}
                   style={isActive ? { color: T.blue, filter: 'drop-shadow(0 0 6px rgba(0,59,255,0.6))' } : undefined}
                 />
-                <span className="text-[10px] font-semibold">{item.label}</span>
+                <span className="text-[9px] font-semibold leading-[1.15] break-words">{item.label}</span>
               </button>
             );
           })}

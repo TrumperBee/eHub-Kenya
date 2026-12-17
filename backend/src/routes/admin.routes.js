@@ -26,8 +26,10 @@ const {
   getOrders,
   getPayouts,
   getSoldAccounts,
+  getOrderById,
   getOverviewStats,
 } = require('../services/adminData');
+const { sendBuyerMessageFromAdmin } = require('../services/adminOrderMessage');
 const { uploadImages } = require('../services/cloudflareService');
 const { logAction } = require('../services/auditLog');
 
@@ -83,8 +85,54 @@ router.get('/payouts', verifyFirebaseToken, requireAdmin, async (req, res, next)
 
 router.get('/sold-accounts', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
   try {
-    return res.json(await getSoldAccounts());
+    return res.json(await getSoldAccounts(req.query));
   } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/orders/:orderId', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const order = await getOrderById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+    return res.json({ success: true, order });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/admin/orders/:orderId/message-buyer
+ * Sold Accounts "Message buyer": writes to the order chat as eHub Market
+ * Support and notifies the buyer. Same shared helper as the Marketplace Admin
+ * Control Centre endpoint.
+ */
+router.post('/orders/:orderId/message-buyer', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const result = await sendBuyerMessageFromAdmin({
+      orderId,
+      message: req.body?.message,
+      actor: { uid: req.user.uid, email: req.user.email || '' },
+    });
+    await logAction({
+      actorUid: req.user.uid,
+      actorEmail: req.user.email || '',
+      actorRole: 'superAdmin',
+      action: 'order.messageBuyer',
+      targetType: 'order',
+      targetId: orderId,
+      targetDescription: `Message buyer on order #${String(orderId).slice(0, 8).toUpperCase()}`,
+      metadata: { messageLength: result.message.length },
+      ip: req.ip,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
     return next(err);
   }
 });

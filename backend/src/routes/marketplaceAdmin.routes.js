@@ -18,9 +18,11 @@ const {
   getOrders,
   getPayouts,
   getSoldAccounts,
+  getOrderById,
   getOverviewStats,
   timestampMs: toTimestampMs,
 } = require('../services/adminData');
+const { sendBuyerMessageFromAdmin } = require('../services/adminOrderMessage');
 
 // Consistent route error contract. Logs the failing endpoint plus the original
 // error and stack so Render logs identify the exact query/document, while the
@@ -225,8 +227,57 @@ router.get('/activity', verifyMarketplaceAdminToken, async (req, res, next) => {
  */
 router.get('/sold-accounts', verifyMarketplaceAdminToken, async (req, res, next) => {
   try {
-    return res.json(await getSoldAccounts());
+    return res.json(await getSoldAccounts(req.query));
   } catch (err) {
+    return sendRouteError(req, res, err);
+  }
+});
+
+/**
+ * GET /api/marketplace-admin/orders/:orderId
+ * Full order detail for the Sold Accounts "Open order" action (shared with
+ * GET /api/admin/orders/:orderId).
+ */
+router.get('/orders/:orderId', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const order = await getOrderById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Order not found' });
+    }
+    return res.json({ success: true, order });
+  } catch (err) {
+    return sendRouteError(req, res, err);
+  }
+});
+
+/**
+ * POST /api/marketplace-admin/orders/:orderId/message-buyer
+ * Sold Accounts "Message buyer": Firestore rules only let the buyer/seller or
+ * the super admin email write order chat, so marketplace admins message
+ * through this backend helper (shared with /api/admin).
+ */
+router.post('/orders/:orderId/message-buyer', verifyMarketplaceAdminToken, async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+    const actor = auditActor(req);
+    const result = await sendBuyerMessageFromAdmin({
+      orderId,
+      message: req.body?.message,
+      actor: { uid: actor.actorUid, email: actor.actorEmail },
+    });
+    await logAction({
+      ...actor,
+      action: 'order.messageBuyer',
+      targetType: 'order',
+      targetId: orderId,
+      targetDescription: `Message buyer on order #${shortOrderId(orderId)}`,
+      metadata: { messageLength: result.message.length },
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
     return sendRouteError(req, res, err);
   }
 });

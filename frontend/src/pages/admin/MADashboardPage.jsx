@@ -15,7 +15,11 @@ import {
   markPayoutPaid,
   removeListing,
   flagListing,
+  getSoldAccounts,
+  getMAOrderDetail,
+  sendMABuyerMessage,
 } from '../../services/marketplaceAdminService';
+import SoldAccountsTab from './components/SoldAccountsTab';
 import OverviewTab from './tabs/ma/MAOverviewTab';
 import SellersTab from './tabs/ma/MASellersTab';
 import OrdersTab from './tabs/ma/MAOrdersTab';
@@ -30,7 +34,7 @@ import toast from 'react-hot-toast';
 import NoIndexMeta from '../../components/common/NoIndexMeta';
 
 const DASHBOARD_ROOT = '/marketplace-admin/dashboard';
-const TAB_IDS = ['overview', 'sellers', 'orders', 'payouts', 'listings'];
+const TAB_IDS = ['overview', 'sellers', 'orders', 'sold-accounts', 'payouts', 'listings'];
 
 const EMPTY_PAYOUTS = { payouts: [], totalPending: 0, totalFees: 0, count: 0 };
 
@@ -335,6 +339,14 @@ export default function MADashboardPage() {
           onRefresh={(status) => setFilter('status', status === 'all' ? '' : status)}
           currentStatus={orderStatus}
           setSelectedOrder={setSelectedOrder}
+        />
+      )}
+
+      {activeTab === 'sold-accounts' && (
+        <SoldAccountsTab
+          fetchAccounts={getSoldAccounts}
+          messageBuyer={sendMABuyerMessage}
+          fetchOrderDetail={getMAOrderDetail}
         />
       )}
 

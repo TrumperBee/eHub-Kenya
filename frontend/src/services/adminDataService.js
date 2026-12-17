@@ -33,10 +33,31 @@ export const getAdminPayouts = async () => {
   return data;
 };
 
-export const getAdminSoldAccounts = async () => {
+export const getAdminSoldAccounts = async (filters = {}) => {
+  const params = {};
+  if (filters.filter && filters.filter !== 'all') params.filter = filters.filter;
+  if (filters.search) params.search = filters.search;
   const { data } = await axios.get(`${BACKEND_URL}/api/admin/sold-accounts`, {
     headers: await authHeaders(),
+    params,
   });
+  return data;
+};
+
+export const getAdminOrderDetail = async (orderId) => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/admin/orders/${encodeURIComponent(orderId)}`,
+    { headers: await authHeaders() }
+  );
+  return data;
+};
+
+export const sendAdminBuyerMessage = async (orderId, message) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/admin/orders/${encodeURIComponent(orderId)}/message-buyer`,
+    { message },
+    { headers: await authHeaders() }
+  );
   return data;
 };
 

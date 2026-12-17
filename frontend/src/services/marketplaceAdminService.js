@@ -225,6 +225,36 @@ export const getOverviewStats = async () => {
   return data;
 };
 
+// Sold Accounts tab - shared admin data source (identical payload to
+// GET /api/admin/sold-accounts).
+export const getSoldAccounts = async (filters = {}) => {
+  const params = {};
+  if (filters.filter && filters.filter !== 'all') params.filter = filters.filter;
+  if (filters.search) params.search = filters.search;
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/sold-accounts`,
+    { headers: await authHeaders(), params }
+  );
+  return data;
+};
+
+export const getMAOrderDetail = async (orderId) => {
+  const { data } = await axios.get(
+    `${BACKEND_URL}/api/marketplace-admin/orders/${encodeURIComponent(orderId)}`,
+    { headers: await authHeaders() }
+  );
+  return data;
+};
+
+export const sendMABuyerMessage = async (orderId, message) => {
+  const { data } = await axios.post(
+    `${BACKEND_URL}/api/marketplace-admin/orders/${encodeURIComponent(orderId)}/message-buyer`,
+    { message },
+    { headers: await authHeaders() }
+  );
+  return data;
+};
+
 export const getRecentActivity = async () => {
   const { data } = await axios.get(
     `${BACKEND_URL}/api/marketplace-admin/activity`,
