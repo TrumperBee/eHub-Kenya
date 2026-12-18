@@ -37,9 +37,9 @@ const FILTER_ALIASES = {
 };
 
 const STAGE_LABELS = {
-  waiting_delivery: 'Waiting for seller credentials',
-  credentials_submitted: 'Credentials submitted',
-  verifying: 'Buyer verifying',
+  waiting_delivery: 'Login Not Shared Yet',
+  credentials_submitted: 'Login Shared',
+  verifying: 'Buyer Checking Account',
   completed: 'Completed',
   disputed: 'Disputed',
 };
@@ -59,7 +59,13 @@ function deriveSoldAccountStage(orderStatus, raw = {}) {
   if (orderStatus === 'disputed') return 'disputed';
   if (orderStatus === 'completed') return 'completed';
   if (orderStatus === 'credentials_submitted') {
-    const verifying = Boolean(raw.verificationStartedAt || raw.credentialsRevealedAt);
+    const handoverStage = raw.handoverStage || '';
+    const doneStage =
+      handoverStage === 'handover_done' ||
+      (raw.handoverStages && raw.handoverStages.handover_done && raw.handoverStages.handover_done.at);
+    const verifying = Boolean(
+      doneStage || raw.verificationStartedAt || raw.credentialsRevealedAt
+    );
     return verifying ? 'verifying' : 'credentials_submitted';
   }
   if (orderStatus === 'awaiting_seller_delivery') return 'waiting_delivery';
@@ -80,14 +86,15 @@ function isSoldAccountOrder(order = {}, orderStatus = '') {
 }
 
 /**
- * Whether the seller has submitted the account credentials. Credential values
- * are never part of Sold Accounts; this is a yes/no indicator only.
+ * Whether the seller has shared the login details. Credential values are never
+ * part of Sold Accounts; this is a yes/no indicator only.
  */
 function isCredentialsSubmitted(orderStatus, raw = {}) {
   if (orderStatus === 'credentials_submitted' || orderStatus === 'completed') return true;
   if (orderStatus === 'disputed') {
     return Boolean(
       raw.credentialsSubmittedAt ||
+        raw.sellerSharedLoginAt ||
         raw.verificationStartedAt ||
         raw.credentialsRevealedAt ||
         raw.delivery
@@ -97,10 +104,10 @@ function isCredentialsSubmitted(orderStatus, raw = {}) {
 }
 
 /**
- * Hours since payment + warning colour while credentials are still missing:
- *   ''       -> under 5 hours (or credentials already submitted)
- *   'orange' -> over 5 hours without credentials
- *   'red'    -> over 24 hours without credentials
+ * Hours since payment + warning colour while the login is still not shared:
+ *   ''       -> under 5 hours (or login already shared)
+ *   'orange' -> over 5 hours without the login
+ *   'red'    -> over 24 hours without the login
  */
 function soldAccountWaitInfo({ paidAtMs = 0, nowMs = Date.now(), waitingForCredentials = false } = {}) {
   if (!paidAtMs || !Number.isFinite(paidAtMs)) {

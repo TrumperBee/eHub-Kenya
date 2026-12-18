@@ -1,7 +1,8 @@
-// eHub Kenya — seller overdue-credential sweep.
+// eHub Kenya — seller overdue login-sharing sweep.
 //
-// Runs the 5-hour reminder and 24-hour escalation for paid orders that are
-// still sitting in `awaiting_seller_delivery`. There is no Cloud Functions
+// Runs the 5-hour reminder and 24-hour escalation for paid orders where the
+// seller has still not shared the login (`awaiting_seller_delivery` and the
+// `seller_shared_login` stage not reached). There is no Cloud Functions
 // deployment in this project, so the sweep runs inside the same Node process as
 // the API:
 //
@@ -147,14 +148,14 @@ async function claimFlag(orderRef, nowMs) {
 async function sendReminderSideEffects(order) {
   await Promise.allSettled([
     sendPushToUser(order.sellerId, {
-      title: '⚠️ Reminder: credentials required',
-      body: 'You have an order waiting for credential submission. Submit now to avoid account restrictions.',
+      title: 'Reminder: share the login details',
+      body: 'You have a paid order waiting for the login details. Share them now to avoid account restrictions.',
       url: `/orders/${order.id}`,
     }),
     writeSellerNotification({
       userId: order.sellerId,
-      title: '⚠️ Credentials Still Required',
-      message: `Your order for "${order.listingTitle || 'your listing'}" was paid over 5 hours ago. Submit the account credentials now to avoid account restrictions.`,
+      title: 'Login Details Still Required',
+      message: `Your order for "${order.listingTitle || 'your listing'}" was paid over 5 hours ago. Share the login details with the buyer now to avoid account restrictions.`,
       orderId: order.id,
     }),
     sendSellerOverdueReminderEmail(order),
@@ -167,14 +168,14 @@ async function sendFlagSideEffects({ order, warningCount, suspended, newlySuspen
 
   const tasks = [
     sendPushToUser(order.sellerId, {
-      title: '🚨 Your account has been flagged',
+      title: 'Your account has been flagged',
       body: 'Your account has been flagged for failing to deliver. Continued violations will result in a ban.',
       url: `/orders/${order.id}`,
     }),
     writeSellerNotification({
       userId: order.sellerId,
-      title: '🚨 Account Flagged — Delivery Overdue',
-      message: `Warning ${warningCount} of ${MAX_WARNINGS}: your account has been flagged for failing to deliver. Continued violations will result in a ban.`,
+      title: 'Account Flagged — Delivery Overdue',
+      message: `Warning ${warningCount} of ${MAX_WARNINGS}: your account has been flagged for failing to share the login details. Continued violations will result in a ban.`,
       orderId: order.id,
     }),
     sendSellerOverdueFlaggedEmail(order, { warningCount, maxWarnings: MAX_WARNINGS }),

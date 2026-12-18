@@ -14,46 +14,49 @@ test('buyer: pending payment tells buyer to pay via M-Pesa', () => {
 test('buyer: paid-but-unadvanced doc never shows PAYMENT PENDING', () => {
   const g = buyerGuide({ status: 'pending_payment', paymentStatus: 'paid' });
   assert.notEqual(g.title, 'PAYMENT PENDING');
-  assert.equal(g.title, 'WAITING FOR SELLER');
+  assert.equal(g.title, 'WAITING FOR LOGIN DETAILS');
   assert.match(g.paymentConfirmedBadge, /PAYMENT CONFIRMED/);
 });
 
-test('buyer: payment confirmed holds funds and notifies seller', () => {
-  const g = buyerGuide({ status: 'payment_confirmed' });
-  assert.match(g.title, /PAYMENT CONFIRMED/);
-  assert.match(g.whatHappened, /funds.*held securely/);
-  assert.equal(g.next, 'The seller must submit the account details.');
-  assert.equal(g.whoActs, 'Seller');
-});
-
-test('buyer: waiting for seller shows confirmed badge and explains next step', () => {
+test('buyer: payment confirmed holds funds and points to WhatsApp handover', () => {
   const g = buyerGuide({ status: 'awaiting_seller_delivery' });
-  assert.equal(g.title, 'WAITING FOR SELLER');
+  assert.equal(g.title, 'WAITING FOR LOGIN DETAILS');
   assert.match(g.paymentConfirmedBadge, /PAYMENT CONFIRMED/);
-  assert.match(g.whatHappened, /payment is confirmed/);
+  assert.match(g.whatHappened, /held securely in escrow/);
+  assert.match(g.whatHappened, /WhatsApp/);
+  assert.match(g.next, /seller to share the login details/);
   assert.equal(g.whoActs, 'Seller');
-  assert.equal(g.ctaLabel, 'Need help? Raise a dispute');
+  assert.equal(g.ctaLabel, 'Chat with Seller on WhatsApp');
 });
 
-test('buyer: credentials received shows view/confirm/report actions', () => {
+test('buyer: login shared shows optional login/changed-credentials actions', () => {
   const g = buyerGuide({ status: 'credentials_submitted' });
-  assert.match(g.title, /ACCOUNT DETAILS RECEIVED/);
-  assert.match(g.next, /Confirm delivery/i);
-  assert.match(g.next, /Report a problem/i);
+  assert.equal(g.title, 'LOGIN DETAILS SHARED');
+  assert.match(g.whatHappened, /change the email and password/);
+  assert.match(g.next, /Konami/);
   assert.equal(g.whoActs, 'You');
-  assert.equal(g.ctaLabel, 'View Account Details');
+  assert.equal(g.ctaLabel, 'I can log in');
 });
 
-test('buyer: dispute puts payment on hold', () => {
+test('buyer: handover done starts the 30-minute check guidance', () => {
+  const g = buyerGuide({ status: 'credentials_submitted', handoverStage: 'handover_done' });
+  assert.equal(g.title, 'CHECK THE ACCOUNT NOW');
+  assert.match(g.whatHappened, /30 minutes/);
+  assert.match(g.next, /Confirm, all good/);
+  assert.match(g.next, /Report a problem/);
+});
+
+test('buyer: dispute puts payment on hold and mentions evidence', () => {
   const g = buyerGuide({ status: 'disputed' });
-  assert.match(g.title, /DISPUTE UNDER REVIEW/);
+  assert.equal(g.title, 'DISPUTE UNDER REVIEW');
+  assert.match(g.whatHappened, /screenshots/);
   assert.match(g.next, /on hold/);
   assert.equal(g.whoActs, 'eHub support');
 });
 
 test('buyer: completed suggests leaving a review', () => {
   const g = buyerGuide({ status: 'completed' });
-  assert.match(g.title, /ORDER COMPLETED/);
+  assert.equal(g.title, 'ORDER COMPLETED');
   assert.match(g.next, /Leave a review/);
 });
 
@@ -63,38 +66,48 @@ test('buyer: refunded is accurate about processing, not instant credit', () => {
   assert.doesNotMatch(g.next, /refunded already|money sent/i);
 });
 
-test('seller: buyer paid requires submitting credentials', () => {
+test('seller: buyer paid requires sharing the login details', () => {
   const g = sellerGuide({ status: 'awaiting_seller_delivery' });
-  assert.equal(g.title, 'PAYMENT RECEIVED \u2705');
-  assert.equal(g.statusLabel, 'ACCOUNT DETAILS REQUIRED');
+  assert.equal(g.title, 'PAYMENT RECEIVED');
+  assert.equal(g.statusLabel, 'SHARE THE LOGIN DETAILS');
   assert.match(g.whatHappened, /held securely in escrow/);
-  assert.match(g.next, /never in public chat or email/);
+  assert.match(g.next, /WhatsApp/);
+  assert.match(g.next, /Konami/);
+  assert.match(g.next, /5 hours/);
   assert.equal(g.whoActs, 'You');
-  assert.equal(g.ctaLabel, 'Submit Account Details');
+  assert.equal(g.ctaLabel, 'Chat with Buyer on WhatsApp');
 });
 
-test('seller: credentials submitted means waiting on buyer', () => {
+test('seller: login shared waits for the buyer and tells seller to finish', () => {
   const g = sellerGuide({ status: 'credentials_submitted' });
-  assert.equal(g.title, 'ACCOUNT DETAILS SUBMITTED \u2705');
+  assert.equal(g.title, 'LOGIN DETAILS SHARED');
   assert.equal(g.statusLabel, 'WAITING FOR BUYER');
-  assert.match(g.next, /moment they confirm delivery/);
+  assert.match(g.next, /Handover done/);
   assert.equal(g.whoActs, 'Buyer');
+});
+
+test('seller: handover done explains the 30-minute window and payout queue', () => {
+  const g = sellerGuide({ status: 'credentials_submitted', handoverStage: 'handover_done' });
+  assert.equal(g.title, 'HANDOVER DONE — BUYER CHECKING');
+  assert.match(g.whatHappened, /30 minutes/);
+  assert.match(g.next, /payout is queued/i);
 });
 
 test('seller: dispute holds payout, never claims money was sent', () => {
   const g = sellerGuide({ status: 'disputed' });
-  assert.match(g.title, /PAYMENT ON HOLD/);
+  assert.equal(g.title, 'PAYMENT ON HOLD — ADMIN REVIEW');
   assert.equal(g.statusLabel, 'DISPUTE OPEN');
   assert.match(g.whatHappened, /frozen in escrow/);
+  assert.match(g.next, /Reply on this order page/);
   assert.doesNotMatch(g.next, /money.*sent|payout.*paid/i);
 });
 
-test('seller: completed reports the *actual* payout status', () => {
+test('seller: completed reports the actual payout status', () => {
   const g = sellerGuide({ status: 'completed', escrowStatus: 'released' });
-  assert.equal(g.title, 'SALE COMPLETE \u2705');
+  assert.equal(g.title, 'SALE COMPLETE');
   assert.equal(g.statusLabel, 'SALE COMPLETE');
   assert.match(g.next, /Payout status: Released — payout pending/);
-  assert.match(g.next, /only marked released once the admin confirms/);
+  assert.match(g.next, /only marked released once admin confirms/);
 });
 
 test('payout label never claims money already left the platform', () => {
@@ -104,11 +117,26 @@ test('payout label never claims money already left the platform', () => {
   assert.equal(payoutLabelFor({}), 'Pending');
 });
 
-test('guides cover every order status for both roles', () => {
-  const statuses = ['pending_payment', 'payment_confirmed', 'awaiting_seller_delivery', 'in_transfer', 'credentials_submitted', 'disputed', 'completed', 'refunded', 'cancelled'];
+test('guides contain no emojis and no legacy credential wording', () => {
+  const statuses = [
+    'pending_payment',
+    'payment_confirmed',
+    'awaiting_seller_delivery',
+    'in_transfer',
+    'credentials_submitted',
+    'disputed',
+    'completed',
+    'refunded',
+    'cancelled',
+    'expired',
+  ];
   for (const s of statuses) {
-    assert.ok(buyerGuide({ status: s }).title, `buyer guide missing for ${s}`);
-    assert.ok(sellerGuide({ status: s }).title, `seller guide missing for ${s}`);
-    assert.ok(Object.values(GUIDE_TONES).includes(buyerGuide({ status: s }).tone), `buyer tone missing for ${s}`);
+    for (const guide of [buyerGuide({ status: s }), sellerGuide({ status: s })]) {
+      const copy = Object.values(guide).filter((v) => typeof v === 'string').join(' ');
+      assert.ok(guide.title, `guide missing title for ${s}`);
+      assert.ok(Object.values(GUIDE_TONES).includes(guide.tone), `tone missing for ${s}`);
+      assert.doesNotMatch(copy, /\p{Extended_Pictographic}/u, `emoji found for ${s}: ${copy}`);
+      assert.doesNotMatch(copy, /Show Password|Waiting for credentials|Submit Account Details|Account Details Submitted|Account Details Received/i);
+    }
   }
 });

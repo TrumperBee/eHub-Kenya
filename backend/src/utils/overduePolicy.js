@@ -1,17 +1,23 @@
-// eHub Kenya — overdue credential-submission policy (pure).
+// eHub Kenya — overdue seller login-sharing policy (pure).
 //
 // Firestore-free, auth-free, clock-free: every rule here takes an order-like
 // object plus the current time and returns a decision. The sweep service does
 // the I/O, so the policy can be unit-tested without Firebase credentials.
 //
-// Timeline for an order that sits in `awaiting_seller_delivery`:
+// Timeline for a paid order where the seller has not shared the login yet
+// (`seller_shared_login` stage not reached):
 //   paidAt + 5h   -> one reminder (push + in-app + email), never repeated
 //   paidAt + 24h  -> escalate: increment the seller's `warnings`, show the red
 //                    banner on the order, and auto-suspend at MAX_WARNINGS
 //
+// The clock stops as soon as the seller taps "I have shared the login details"
+// or submits the optional on-site login form (`seller_shared_login` stage).
+//
 // `paidAt` is the authoritative clock. Legacy orders without it fall back to
 // `createdAt`, which can only make the warning earlier than the true payment —
 // never later.
+
+const { hasReachedStage } = require('../services/handoverStages');
 
 const HOUR = 60 * 60 * 1000;
 
@@ -51,6 +57,10 @@ function overdueAgeMs(order, nowMs) {
 function overdueStage(order, nowMs) {
   if (!order) return 'none';
   if (order.status !== 'awaiting_seller_delivery') return 'none';
+
+  // The clock stops the moment the seller shares the login (WhatsApp tap or
+  // optional on-site form). Legacy orders infer the stage from old fields.
+  if (hasReachedStage(order, 'seller_shared_login')) return 'none';
 
   // The 24h escalation is recorded on the order as an idempotency guard.
   if (order.sellerOverdueFlaggedAt) return 'none';

@@ -144,6 +144,19 @@ service cloud.firestore {
 
     // --------------------------------------------------------------- listings
     match /listings/{listingId} {
+      // "How is this account linked?" is required on every new listing. Any
+      // value other than "Konami ID only" must carry the seller's promise to
+      // unlink the account before handover.
+      function isValidAccountLinkType(value) {
+        return value in ['konami_id', 'google_play', 'apple', 'facebook', 'other'];
+      }
+      function accountLinkIsValid(data) {
+        return data.accountLinkType is string
+          && isValidAccountLinkType(data.accountLinkType)
+          && (data.accountLinkType == 'konami_id'
+              || data.get('unlinkAcknowledged', false) == true);
+      }
+
       // Public marketplace: anyone can read an active listing (and a sold one,
       // so shared links keep working). Paused/reserved listings are visible to
       // their owner, the buyer who reserved them, and admins only.
@@ -168,6 +181,7 @@ service cloud.firestore {
         && request.resource.data.price is number
         && request.resource.data.price >= 100
         && request.resource.data.price <= 500000
+        && accountLinkIsValid(request.resource.data)
         // SECURITY: featured placement is admin-only.
         && (!('featured' in request.resource.data) || request.resource.data.featured == false)
         && !request.resource.data.keys().hasAny(userPrivateKeys());
@@ -186,7 +200,11 @@ service cloud.firestore {
             'sellerId', 'sellerWhatsapp', 'sellerPhone', 'sellerEmail',
             'reservedById', 'reservedBy', 'reservedAt', 'soldAt', 'soldTo',
             'featured', 'sellerRating'
-          ]))
+          ])
+          // Changing how the account is linked must keep the unlink promise.
+          && (!request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['accountLinkType', 'unlinkAcknowledged'])
+              || accountLinkIsValid(request.resource.data)))
         || isAdmin();
 
       // Owner hard-delete only while the listing is still active. Sold/reserved

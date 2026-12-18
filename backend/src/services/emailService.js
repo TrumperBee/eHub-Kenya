@@ -237,7 +237,7 @@ const bodyBox = (text) =>
        ${text}</td></tr>
    </table>`;
 
-// Bold red notice used by the buyer "credentials ready" email.
+// Bold red notice used by the buyer handover/inspection emails.
 const bodyWarning = (text) =>
   `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;">
      <tr><td style="background:#FEF2F2;border-left:4px solid #C8102E;border-radius:8px;padding:13px 14px;font-size:14px;font-weight:700;color:#B91C1C;line-height:1.5;">
@@ -260,29 +260,28 @@ const SELLER_GUIDE_STEPS = [
   },
   {
     title: 'Read the buy notes',
-    body: 'The buyer may include account requirements (e.g. must-have players, GP, coins). Deliver exactly what was promised.',
+    body: 'The buyer may include account requirements (e.g. must-have players, GP, coins). Deliver exactly what was promised. If your account is linked to Google Play, Apple, Facebook or another service, unlink it before handover.',
   },
   {
-    title: 'Sign in to the account',
-    body: 'Log into the eFootball account you are selling using your own device first. Make sure the login works before you hand it over.',
+    title: 'Share the login details',
+    body: 'Tap "Chat with Buyer on WhatsApp" on the order page and share the account login within 5 hours of payment confirmation. You can also use "Share the login here instead of WhatsApp" on the order page.',
   },
   {
-    title: 'Submit the account details',
-    body: 'Use the "Submit Account Details" box on the order page. Enter the account email/username and password exactly, in order, before the buyer verifies.',
+    title: 'Send the code when the buyer asks',
+    body: 'If Konami emails a verification code to your email, read it out to the buyer as soon as they ask for it. If the login does not work, check it yourself before sending it.',
   },
   {
-    title: 'Wait for buyer verification (this is important)',
-    body: 'After you submit the details the buyer will verify the login and confirm delivery. Let the buyer confirm — never press the buyer’s confirm button, and never mark a delivery done that the buyer has not received.',
+    title: 'Tap "Handover done"',
+    body: 'Once the buyer has changed the email and password, tap "Handover done" on the order page. The buyer then has 30 minutes to check the account, confirm everything is all good, or report a problem.',
   },
   {
     title: 'Get paid by admin',
-    body: 'Once the buyer confirms, admin releases the payout. Payouts are processed manually to your registered payout phone. Keep your payout phone number up to date in your seller profile.',
+    body: 'Once the buyer confirms — or the 30-minute check window ends with no problem — the order completes and your payout is queued. Payouts are processed manually to your registered payout phone. Keep your payout phone number up to date in your seller profile.',
   },
 ];
 
 const SELLER_GUIDE_RULES = [
-  'Never email, call, or message buyers outside the order with your personal details or the account password.',
-  'Account login details belong in the private order page only — never in the public order chat, reviews, or anywhere else.',
+  'Use only the order page WhatsApp button or the private order page to share login details — never in public comments, reviews, or anywhere else.',
   'Never share your eHub password, M-Pesa details, or payout phone with anyone, including buyers and eHub staff.',
   'Keep your payout phone number current so admin can pay you without delays.',
 ];
@@ -411,11 +410,11 @@ async function sendBuyerPaymentConfirmedEmail(order) {
     const bodyHtml =
       bodyP(`Hi ${esc(order.buyerDisplayName || 'there')},`) +
       bodyP(`Your payment of ${bodyStrong(formatKES(order.amount))} for "${esc(order.listingTitle || 'your purchase')}" has been confirmed via ${esc(order.paymentChannel || 'M-Pesa')}.`) +
-      bodyP(`The seller has been notified and will now submit the account login details on your order page.`) +
+      bodyP(`The seller has been notified. Chat with the seller on WhatsApp from your order page to start the handover: the seller shares the login, you change the email and password, then the seller taps "Handover done".`) +
       bodyBox(
-        bodyStrong(`NEXT STEP:`)+` Open your order to track delivery progress. Once the seller submits the account details, sign in to verify the account and confirm delivery.`
+        bodyStrong(`NEXT STEP:`)+` Open your order to chat with the seller on WhatsApp and follow the handover stages. After the seller taps "Handover done", you have 30 minutes to check the account and confirm or report a problem.`
       ) +
-      bodyP(`Your account login details are shown on the private order page only — they are never sent by email. If anything looks wrong, raise a dispute from your order page and admin will review it right away.`);
+      bodyP(`Your account login details are only shared privately between you and the seller on the order page — they are never sent by email. If anything looks wrong, report a problem from your order page and admin will review it.`);
     return sendRaw({
       to: order.buyerEmail,
       subject: `Payment Confirmed — eHub Kenya`,
@@ -431,7 +430,7 @@ async function sendBuyerPaymentConfirmedEmail(order) {
   });
 }
 
-// Email 1 — seller: buyer paid, submit the account credentials now.
+// Email 1 — seller: buyer paid, share the login details now.
 async function sendSellerPaymentReceivedEmail(order) {
   if (!order) return;
   const sellerEmail = await getUserEmail(order.sellerId);
@@ -447,13 +446,13 @@ async function sendSellerPaymentReceivedEmail(order) {
     const bodyHtml =
       bodyP(`Your listing ${bodyStrong(esc(listingTitle))} has been purchased for ${bodyStrong(formatKES(amount))}.`) +
       bodyP('Payment is held securely in escrow.') +
-      bodyP('Log in to your Transfer Room to submit the account credentials.') +
-      bodyP('The buyer has 30 minutes to verify after you reveal the password.') +
+      bodyP('Open the order and tap "Chat with Buyer on WhatsApp" to share the login details within 5 hours. You can also use "Share the login here instead of WhatsApp" on the order page.') +
+      bodyP('If Konami emails you a verification code, send it to the buyer when they ask. Once the buyer has changed the email and password, tap "Handover done". The buyer then has 30 minutes to check the account, confirm, or report a problem.') +
       sellerOrderGuideHtml();
 
     return sendEmail(
       sellerEmail,
-      'New Sale on eHub Market — Transfer Account Now',
+      'New Sale on eHub Market — Share the Login Details',
       renderMarketLayout({
         title: 'You have a new sale!',
         bodyHtml,
@@ -462,7 +461,7 @@ async function sendSellerPaymentReceivedEmail(order) {
       {
         text:
           `You have a new sale! ${listingTitle} sold for ${formatKES(amount)}. ` +
-          `Payment is held securely in escrow. Submit the account credentials in your Transfer Room: ` +
+          `Payment is held securely in escrow. Share the login details from your Transfer Room: ` +
           `${FRONTEND_URL}/transfer-room. ` +
           `The 6-step seller guide and security rules are included in this email.`,
       }
@@ -470,59 +469,92 @@ async function sendSellerPaymentReceivedEmail(order) {
   });
 }
 
-// Seller: credentials submitted
+// Seller: login details shared (WhatsApp tap or optional on-site form).
 async function sendSellerCredentialsSubmittedEmail(order) {
   if (!order) return;
   const sellerEmail = await getUserEmail(order.sellerId);
   if (!sellerEmail) return;
   const key = `seller-credentials-submitted-${order.id}`;
   await runWithIdempotency(key, async () => {
-    const title = `Account Details Submitted — "${esc(order.listingTitle || 'your listing')}"`;
+    const title = `Login Details Shared — "${esc(order.listingTitle || 'your listing')}"`;
     const bodyHtml =
       bodyP(`Hi ${esc(order.sellerDisplayName || 'there')},`) +
-      bodyP(`You submitted the buyer's account login details. The buyer is now verifying the account.`) +
-      bodyP(`All that's left is the buyer confirming delivery. Once they do, escrow is released and your payout moves to admin processing.`) +
-      bodyBox(`Keep an eye on the order chat. If the buyer hits any problem, answer in the private order chat — never outside the order page.`);
+      bodyP(`You shared the login details for "${esc(order.listingTitle || 'your listing')}".`) +
+      bodyP(`The buyer can now log in, change the email and password, and check the account. If the buyer asks for a Konami verification code, send it to them as soon as it arrives in your email.`) +
+      bodyP(`When the buyer confirms they have changed the email and password, tap "Handover done" on the order page. The buyer then has 30 minutes to check the account before the order completes and your payout is queued.`) +
+      bodyBox(`Keep an eye on the order page. If the buyer reports a problem, reply there with any evidence — never outside the order page.`);
     return sendRaw({
       to: sellerEmail,
-      subject: `Account Details Submitted`,
+      subject: `Login Details Shared`,
       html: renderLayout({
         eyebrow: 'Order Update',
         title,
         bodyHtml,
         cta: orderCta(order, 'Track Your Order'),
-        footnote: `Order ${order.id} · ${formatKES(order.amount)} · payout pending buyer confirmation.`,
+        footnote: `Order ${order.id} · ${formatKES(order.amount)} · payout queued after the buyer confirms or the check window ends.`,
       }),
-      text: `Account details submitted for order ${order.id}. Track the order: ${orderUrl(order)}`,
+      text: `Login details shared for order ${order.id}. Tap Handover done once the buyer is finished. Track the order: ${orderUrl(order)}`,
     });
   });
 }
 
-// Email 2 — buyer: seller submitted the credentials, 30-minute verify window.
+// Email 2 — buyer: seller shared the login details. The 30-minute window
+// starts later, only when the seller taps "Handover done".
 async function sendBuyerCredentialsReadyEmail(order) {
   if (!order || !order.buyerEmail) return;
   const key = `buyer-credentials-ready-${order.id}`;
   await runWithIdempotency(key, async () => {
     const bodyHtml =
-      bodyP('Log in to your order page to view the credentials.') +
-      bodyP(`<strong>IMPORTANT:</strong> You have 30 minutes from when you first reveal the password to either confirm receipt or raise a dispute.`) +
-      bodyP('If you do nothing within 30 minutes, payment is automatically released to the seller.') +
-      bodyWarning('Your 30-minute window starts the moment you click Show Password');
+      bodyP(`Hi ${esc(order.buyerDisplayName || 'there')},`) +
+      bodyP(`The seller has shared the login details for "${esc(order.listingTitle || 'your order')}". Chat with the seller on WhatsApp from your order page or open the order to view the details if the seller shared them there.`) +
+      bodyP('Sign in, change the email and password, and tell the seller when you are done. If Konami asks for a code, the seller receives it by email and sends it to you when you ask.') +
+      bodyP('The 30-minute check window has NOT started yet. It starts only when the seller taps "Handover done".') +
+      bodyWarning('Your 30-minute check window starts when the seller taps "Handover done" — not before');
 
     return sendEmail(
       order.buyerEmail,
-      'Account Details Ready — Verify Within 30 Minutes',
+      'Login Details Shared — Next Steps',
       renderMarketLayout({
-        title: 'The seller has submitted the account details',
+        title: 'The seller has shared the login details',
         bodyHtml,
         cta: { url: orderUrl(order), label: 'View My Order' },
       }),
       {
         text:
-          `The seller has submitted the account details for "${order.listingTitle || 'your order'}". ` +
-          `Log in to your order page to view the credentials. You have 30 minutes from the moment you first ` +
-          `reveal the password to confirm receipt or raise a dispute; otherwise payment is automatically ` +
-          `released to the seller. ${orderUrl(order)}`,
+          `The seller has shared the login details for "${order.listingTitle || 'your order'}". ` +
+          `Log in, change the email and password, and tell the seller when you are done. ` +
+          `The 30-minute check window starts only when the seller taps Handover done. ${orderUrl(order)}`,
+      }
+    );
+  });
+}
+
+// Email 2b — buyer: seller tapped "Handover done"; the 30-minute inspection
+// window is now running.
+async function sendBuyerHandoverDoneEmail(order) {
+  if (!order || !order.buyerEmail) return;
+  const key = `buyer-handover-done-${order.id}`;
+  await runWithIdempotency(key, async () => {
+    const bodyHtml =
+      bodyP(`Hi ${esc(order.buyerDisplayName || 'there')},`) +
+      bodyP(`The seller has marked the handover done for "${esc(order.listingTitle || 'your order')}".`) +
+      bodyWarning('Check the account now. You have 30 minutes to confirm or report a problem.') +
+      bodyP('If everything is all good, tap "Confirm, all good" on your order page. The order completes immediately and the payout is queued for the seller.') +
+      bodyP('If something is wrong, tap "Report a problem" and choose a reason, add a note and up to 3 screenshots. The order is frozen while admin reviews it.') +
+      bodyP('If you do nothing, the order completes automatically when the 30 minutes end.');
+
+    return sendEmail(
+      order.buyerEmail,
+      'Handover Done — Check the Account Now',
+      renderMarketLayout({
+        title: 'Handover done — check the account now',
+        bodyHtml,
+        cta: { url: orderUrl(order), label: 'Check the Account Now' },
+      }),
+      {
+        text:
+          `The seller marked the handover done for "${order.listingTitle || 'your order'}". ` +
+          `Check the account now. You have 30 minutes to confirm or report a problem. ${orderUrl(order)}`,
       }
     );
   });
@@ -604,7 +636,7 @@ async function sendOrderCompletedEmail(order) {
       const title = `Escrow Released — Payout Pending`;
       const bodyHtml =
         bodyP(`Hi ${esc(order.sellerDisplayName || 'there')},`) +
-        bodyP(`The buyer confirmed delivery for "${esc(order.listingTitle || 'your listing')}".`) +
+        bodyP(`The handover for "${esc(order.listingTitle || 'your listing')}" is complete.`) +
         bodyP(`Your payment of ${bodyStrong(formatKES(order.amount))} has been ${bodyStrong('released from escrow')} and is now being processed by admin to your registered payout phone.`) +
         bodyBox(`Payout is processed manually to your payout phone. If your payout phone number changed, update it in your seller profile so admin can pay you without delay.`);
       return sendRaw({
@@ -625,48 +657,49 @@ async function sendOrderCompletedEmail(order) {
   await Promise.all(tasks);
 }
 
-// Seller: paid order still has no credentials after 5 hours.
+// Seller: paid order still has no login details shared after 5 hours.
 async function sendSellerOverdueReminderEmail(order) {
   if (!order || !order.id) return { status: 'skipped' };
   const sellerEmail = await getUserEmail(order.sellerId);
   if (!sellerEmail) return { status: 'no_recipient' };
 
   return runWithIdempotency(`seller-overdue-reminder-${order.id}`, async () => {
-    const title = 'Action Required — Submit Account Credentials';
+    const title = 'Action Required — Share the Login Details';
     const bodyHtml =
       bodyP(`Hi ${esc(order.sellerDisplayName || 'there')},`) +
       bodyP(
         `Your order for "${esc(order.listingTitle || 'your listing')}" was paid ` +
-        `${bodyStrong('over 5 hours ago')}, and the buyer is still waiting for the account login details.`
+        `${bodyStrong('over 5 hours ago')}, and the buyer is still waiting for the login details.`
       ) +
       bodyWarning(
-        'You have an order waiting for credential submission. Submit now to avoid account restrictions.'
+        'You have a paid order waiting for the login details. Share them now to avoid account restrictions.'
       ) +
       bodyP(
-        'Open the order, sign in to the account you are selling to confirm the login works, then submit the account email and password on the order page.'
+        'Open the order and tap "Chat with Buyer on WhatsApp" to share the login, or use "Share the login here instead of WhatsApp" on the order page.'
       ) +
       bodyP(
-        `If the credentials are not submitted within 24 hours of payment, a warning is added to your seller account. Three warnings suspend the account.`
+        `If the login details are not shared within 24 hours of payment, a warning is added to your seller account. Three warnings suspend the account.`
       );
 
     return sendRaw({
       to: sellerEmail,
-      subject: 'Action Required: Submit credentials for your eHub Market order',
+      subject: 'Action Required: Share the login details for your eHub Market order',
       html: renderMarketLayout({
         title,
         bodyHtml,
-        cta: { ...orderCta(order, 'Submit Credentials Now'), background: '#003BFF', color: '#FFFFFF' },
+        cta: { ...orderCta(order, 'Share Login Details Now'), background: '#003BFF', color: '#FFFFFF' },
         footerHtml: `Order ${esc(order.id)} &middot; ${MARKET_FOOTER}`,
       }),
       text:
-        `Your order ${order.id} was paid over 5 hours ago and still has no account credentials. ` +
-        `Submit them now to avoid account restrictions: ${orderUrl(order)}`,
+        `Your order ${order.id} was paid over 5 hours ago and the login details have not been shared. ` +
+        `Share them now to avoid account restrictions: ${orderUrl(order)}`,
     });
   });
 }
 
-// Seller: paid order still has no credentials after 24 hours. The caller has
-// already incremented the seller's warning counter and may have suspended them.
+// Seller: paid order still has no login details shared after 24 hours. The
+// caller has already incremented the seller's warning counter and may have
+// suspended them.
 async function sendSellerOverdueFlaggedEmail(order, { warningCount = 1, maxWarnings = 3 } = {}) {
   if (!order || !order.id) return { status: 'skipped' };
   const sellerEmail = await getUserEmail(order.sellerId);
@@ -678,7 +711,7 @@ async function sendSellerOverdueFlaggedEmail(order, { warningCount = 1, maxWarni
       bodyP(`Hi ${esc(order.sellerDisplayName || 'there')},`) +
       bodyP(
         `Order ${bodyStrong(esc(order.id))} for "${esc(order.listingTitle || 'your listing')}" ` +
-        `has been paid for over ${bodyStrong('24 hours')} and the account credentials were never submitted.`
+        `has been paid for over ${bodyStrong('24 hours')} and the login details were never shared.`
       ) +
       bodyWarning(
         'Your account has been flagged for failing to deliver. Continued violations will result in a ban.'
@@ -689,7 +722,7 @@ async function sendSellerOverdueFlaggedEmail(order, { warningCount = 1, maxWarni
           ? 'The account has reached the limit and is now suspended.'
           : `At ${maxWarnings} warnings the account is suspended automatically.`)
       ) +
-      bodyP('Submit the credentials on this order immediately so the buyer can verify the account.');
+      bodyP('Share the login details on this order immediately so the buyer can check the account.');
 
     return sendRaw({
       to: sellerEmail,
@@ -697,7 +730,7 @@ async function sendSellerOverdueFlaggedEmail(order, { warningCount = 1, maxWarni
       html: renderMarketLayout({
         title,
         bodyHtml,
-        cta: { ...orderCta(order, 'Submit Credentials Now'), background: '#C8102E', color: '#FFFFFF' },
+        cta: { ...orderCta(order, 'Share Login Details Now'), background: '#C8102E', color: '#FFFFFF' },
         footerHtml: `Order ${esc(order.id)} &middot; ${MARKET_FOOTER}`,
       }),
       text:
@@ -808,7 +841,7 @@ async function sendDisputeRaisedEmail(order) {
         bodyP(`Hi ${esc(order.sellerDisplayName || 'there')},`) +
         bodyP(`A buyer raised a dispute on "${esc(order.listingTitle || 'your listing')}".`) +
         bodyBox(bodyStrong(`Reason:`)+` ${esc(order.disputeReason || 'Not provided')}`) +
-        bodyP(`The payment is ${bodyStrong('frozen in escrow')} while admin reviews the case. Reply in the private order chat with any evidence — the chat is the record admin reviews.`);
+        bodyP(`The payment is ${bodyStrong('frozen in escrow')} while admin reviews the case. Reply on the order page with your side and any screenshots — the order page and its evidence are the record admin reviews.`);
       return sendRaw({
         to: sellerEmail,
         subject: `Dispute Raised — Payment On Hold`,
@@ -830,7 +863,7 @@ async function sendDisputeRaisedEmail(order) {
       const bodyHtml =
         bodyP(`Hi ${esc(order.buyerDisplayName || 'there')},`) +
         bodyP(`Your dispute on "${esc(order.listingTitle || 'your order')}" has been submitted.`) +
-        bodyP(`No funds move while a dispute is open — admin will review the order chat and resolve it. You can add messages to the chat at any time; they're part of the case record.`);
+        bodyP(`No funds move while a dispute is open — admin will review the order page, your note and the screenshots you attached. You can add messages to the order chat at any time; they're part of the case record.`);
       return sendRaw({
         to: order.buyerEmail,
         subject: `Dispute Submitted`,
@@ -1208,6 +1241,7 @@ module.exports = {
   sendSellerPayoutSentEmail,
   sendSellerCredentialsSubmittedEmail,
   sendBuyerCredentialsReadyEmail,
+  sendBuyerHandoverDoneEmail,
   sendOrderCompletedEmail,
   sendAdminPayoutRequiredEmail,
   sendOrderRefundedEmail,

@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
 import {
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  disputeReasonLabel,
+  stageTimestampMs,
+} from '../../../../utils/handover';
+import {
   CopyButton,
   Icon,
   Modal,
@@ -10,7 +16,7 @@ import {
   formatDateTime,
 } from '../../components/MAUI';
 
-function TimelineStep({ label, time, done, last }) {
+function TimelineStep({ label, time, done, actor, doneLabel = '', optional = false, last }) {
   return (
     <div className="flex gap-3">
       <div className="flex flex-col items-center shrink-0">
@@ -40,9 +46,17 @@ function TimelineStep({ label, time, done, last }) {
       <div className="pb-5 min-w-0">
         <p className="text-sm font-semibold" style={{ color: done ? '#FFFFFF' : 'rgba(255,255,255,0.45)' }}>
           {label}
+          {optional && (
+            <span
+              className="ml-2 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded"
+              style={{ background: 'rgba(255,255,255,0.08)', color: T.muted }}
+            >
+              Optional
+            </span>
+          )}
         </p>
         <p className="text-[11px] mt-0.5" style={{ color: done ? T.secondary : T.muted }}>
-          {time ? formatDateTime(time) : '—'}
+          {done ? `${formatDateTime(time)}${actor ? ` · ${actor}` : ''}` : doneLabel || '—'}
         </p>
       </div>
     </div>
@@ -78,40 +92,65 @@ function PartyCard({ role, name, phone, email, message }) {
   );
 }
 
+function EvidenceGrid({ urls = [] }) {
+  if (!Array.isArray(urls) || urls.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-2 mt-3">
+      {urls.map((url, index) => (
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="block w-20 h-20 rounded-lg overflow-hidden"
+          style={{ border: `1px solid ${T.border}`, background: 'rgba(0,8,35,0.55)' }}
+          aria-label={`Open evidence screenshot ${index + 1}`}
+        >
+          <img src={url} alt={`Evidence screenshot ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
 export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSeller }) {
   const [submitting, setSubmitting] = useState('');
 
   if (!order) return null;
 
   const status = order.disputed ? 'disputed' : order.status;
-  const paidDone =
-    order.paymentStatus === 'paid' ||
-    ['awaiting_seller_delivery', 'credentials_submitted', 'disputed', 'completed', 'refunded'].includes(order.status);
-  const credentialsDone =
-    !!order.credentials?.email ||
-    ['credentials_submitted', 'disputed', 'completed', 'refunded'].includes(order.status);
-  const verificationDone = !!order.verificationStartedAt;
-  const completedDone = !!order.completedAt || order.status === 'completed';
   const shortId = order.shortId || String(order.id || '').slice(0, 8).toUpperCase();
   const fee = Number(order.platformFee ?? order.fee ?? 0);
   const amount = Number(order.amount || 0);
   const sellerReceives = Number(order.sellerAmount ?? amount - fee);
+  const stageMap = order.handoverStages && typeof order.handoverStages === 'object' ? order.handoverStages : {};
+
+  const steps = [
+    { label: 'Order Created', time: order.createdAt, done: Boolean(order.createdAt) },
+    ...HANDOVER_STAGES.map((stage) => {
+      const entry = stageMap[stage] && typeof stageMap[stage] === 'object' ? stageMap[stage] : {};
+      const ms = stageTimestampMs(order, stage);
+      const actorName = entry.name || '';
+      const roleLabel = entry.role === 'seller' ? 'Seller' : entry.role === 'buyer' ? 'Buyer' : '';
+      const actor = actorName && roleLabel ? `${actorName} (${roleLabel})` : actorName || roleLabel;
+      return {
+        label: entry.label || HANDOVER_STAGE_LABELS[stage] || stage,
+        time: ms,
+        done: ms != null,
+        actor,
+        optional: stage === 'buyer_logged_in' || stage === 'buyer_changed_credentials',
+      };
+    }),
+    { label: 'Completed', time: order.completedAt, done: Boolean(order.completedAt) || status === 'completed' },
+  ];
 
   const credentialsText = order.credentials?.email
     ? `Email: ${order.credentials.email}\nPassword: ${order.credentials.password || ''}`
     : '';
 
-  const steps = [
-    { label: 'Order Created', time: order.createdAt, done: true },
-    { label: 'Payment Confirmed', time: order.paidAt || (paidDone ? order.updatedAt : null), done: paidDone },
-    {
-      label: 'Credentials Submitted',
-      time: order.credentialsSubmittedAt || (credentialsDone ? order.updatedAt : null),
-      done: credentialsDone,
-    },
-    { label: 'Verification Started', time: order.verificationStartedAt, done: verificationDone },
-    { label: 'Completed', time: order.completedAt, done: completedDone },
-  ];
+  const replies = Array.isArray(order.disputeReplies) ? order.disputeReplies : [];
+  const evidence = Array.isArray(order.disputeEvidence) ? order.disputeEvidence : [];
+  const reasonText = order.disputeReasonLabel || (order.disputeReason ? disputeReasonLabel(order.disputeReason) : '');
 
   const handleRule = async (kind) => {
     setSubmitting(kind);
@@ -142,7 +181,7 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
         </div>
 
         <div
-          className="rounded-xl px-4 py-3 text-center"
+          className="rounded-xl px-4 py-3 text-center space-y-1"
           style={{ background: 'rgba(0,59,255,0.12)', border: '1px solid rgba(0,59,255,0.28)' }}
         >
           <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.78)' }}>
@@ -152,27 +191,38 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
             <span style={{ color: T.muted }}> · </span>
             Seller receives <span className="font-bold" style={{ color: '#4ADE80' }}>{formatKES(sellerReceives)}</span>
           </p>
+          <p className="text-[11px]" style={{ color: T.secondary }}>
+            Account link: <span className="font-semibold text-white">{order.accountLinkTypeLabel || accountLinkFallback(order)}</span>
+            {order.linkedElsewhere && (
+              <>
+                {' · '}
+                {order.unlinkAcknowledged
+                  ? 'Seller promised to unlink before handover'
+                  : 'No unlink promise recorded'}
+              </>
+            )}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <PartyCard
             role="Buyer"
             name={order.buyerName || order.buyerUsername}
-            phone={order.buyerPhone}
+            phone={order.buyerPhone || order.buyerWhatsapp}
             email={order.buyerEmail}
             message={`Hello, this is eHub Market support regarding order #${shortId}.`}
           />
           <PartyCard
             role="Seller"
             name={order.sellerName || order.sellerUsername}
-            phone={order.sellerPhone}
+            phone={order.sellerPhone || order.sellerWhatsapp}
             email={order.sellerEmail}
             message={`Hello, this is eHub Market support regarding order #${shortId}.`}
           />
         </div>
 
         <section>
-          <h3 className="text-sm font-bold mb-3">Timeline</h3>
+          <h3 className="text-sm font-bold mb-3">Handover Timeline</h3>
           <div className="pl-0.5">
             {steps.map((step, index) => (
               <TimelineStep
@@ -180,6 +230,8 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
                 label={step.label}
                 time={step.time}
                 done={step.done}
+                actor={step.actor}
+                optional={step.optional}
                 last={index === steps.length - 1}
               />
             ))}
@@ -188,8 +240,8 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
 
         <section>
           <div className="flex items-center justify-between gap-2 mb-2">
-            <h3 className="text-sm font-bold">Credentials submitted</h3>
-            {credentialsText && <CopyButton value={credentialsText} label="Copy all" />}
+            <h3 className="text-sm font-bold">Login shared on site</h3>
+            {credentialsText && <CopyButton value={credentialsText} label="Copy login" />}
           </div>
           <div
             className="rounded-lg p-3 font-mono text-xs whitespace-pre-wrap break-all"
@@ -200,11 +252,11 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
               lineHeight: 1.6,
             }}
           >
-            {credentialsText || 'No credentials submitted yet.'}
+            {credentialsText || 'No on-site login details. The seller shares the login on WhatsApp.'}
           </div>
         </section>
 
-        {status === 'disputed' && (
+        {(status === 'disputed' || order.disputeReason || evidence.length > 0 || replies.length > 0) && (
           <section
             className="rounded-xl p-4"
             style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)' }}
@@ -213,36 +265,89 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
               <Icon name="alert" size={16} style={{ color: T.orange }} />
               <h3 className="text-sm font-bold" style={{ color: '#FDBA74' }}>Dispute details</h3>
             </div>
-            <p className="text-sm" style={{ color: 'rgba(255,255,255,0.8)' }}>
-              {order.disputeReason || order.disputeDetails || 'No reason provided.'}
-            </p>
-            {order.disputeDetails && order.disputeReason && order.disputeDetails !== order.disputeReason && (
-              <p className="text-xs mt-1" style={{ color: T.secondary }}>{order.disputeDetails}</p>
+            {reasonText && (
+              <p className="text-sm font-semibold" style={{ color: 'rgba(255,255,255,0.92)' }}>
+                {reasonText}
+              </p>
+            )}
+            {order.disputeDetails && (
+              <p className="text-xs mt-1 whitespace-pre-wrap break-words" style={{ color: T.secondary }}>
+                {order.disputeDetails}
+              </p>
+            )}
+            {!reasonText && !order.disputeDetails && (
+              <p className="text-sm" style={{ color: T.muted }}>No reason provided.</p>
+            )}
+            {(order.disputedAt || order.disputeRaisedAt) && (
+              <p className="text-[11px] mt-1" style={{ color: T.muted }}>
+                Reported {formatDateTime(order.disputedAt || order.disputeRaisedAt)}
+              </p>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
-              <button
-                type="button"
-                onClick={() => handleRule('buyer')}
-                disabled={!!submitting}
-                className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
-                style={{ background: 'transparent', border: '1.5px solid #F87171', color: '#F87171' }}
-              >
-                {submitting === 'buyer' ? 'Ruling…' : 'Rule for Buyer'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRule('seller')}
-                disabled={!!submitting}
-                className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
-                style={{ background: 'transparent', border: '1.5px solid #4ADE80', color: '#4ADE80' }}
-              >
-                {submitting === 'seller' ? 'Ruling…' : 'Rule for Seller'}
-              </button>
-            </div>
+            {evidence.length > 0 && (
+              <div className="mt-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: T.muted }}>
+                  Buyer screenshots ({evidence.length})
+                </p>
+                <EvidenceGrid urls={evidence} />
+              </div>
+            )}
+
+            {replies.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: T.muted }}>
+                  Seller replies ({replies.length})
+                </p>
+                {replies.map((reply, index) => (
+                  <div
+                    key={reply.id || index}
+                    className="rounded-lg p-3"
+                    style={{ background: 'rgba(0,8,35,0.4)', border: `1px solid ${T.border}` }}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-xs font-semibold text-white">{reply.name || 'Seller'}</p>
+                      <p className="text-[10px]" style={{ color: T.muted }}>{formatDateTime(reply.at)}</p>
+                    </div>
+                    <p className="text-xs mt-1 whitespace-pre-wrap break-words" style={{ color: T.secondary }}>
+                      {reply.message}
+                    </p>
+                    <EvidenceGrid urls={reply.evidence} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {status === 'disputed' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={() => handleRule('buyer')}
+                  disabled={!!submitting}
+                  className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{ background: 'transparent', border: '1.5px solid #F87171', color: '#F87171' }}
+                >
+                  {submitting === 'buyer' ? 'Ruling…' : 'Rule for Buyer'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRule('seller')}
+                  disabled={!!submitting}
+                  className="rounded-lg px-4 py-3 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{ background: 'transparent', border: '1.5px solid #4ADE80', color: '#4ADE80' }}
+                >
+                  {submitting === 'seller' ? 'Ruling…' : 'Rule for Seller'}
+                </button>
+              </div>
+            )}
           </section>
         )}
       </div>
     </Modal>
   );
+}
+
+function accountLinkFallback(order) {
+  const type = order.accountLinkType;
+  if (!type) return 'Not recorded';
+  return String(type).replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }

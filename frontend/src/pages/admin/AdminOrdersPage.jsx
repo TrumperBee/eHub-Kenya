@@ -8,6 +8,25 @@ import { ChevronDown, ChevronUp, CheckCircle, MessageCircle, RotateCcw, X } from
 import { resolveOrder } from '../../services/paymentService';
 import { getAdminOrders } from '../../services/adminDataService';
 import AdminMessageModal from './components/AdminMessageModal';
+import {
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  accountLinkTypeLabel,
+  disputeReasonLabel,
+  stageTimestampMs,
+  toMillis,
+} from '../../utils/handover';
+
+const formatStageTime = (value) => {
+  const ms = toMillis(value);
+  if (ms == null) return '';
+  return new Intl.DateTimeFormat('en-KE', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+};
 
 const DEFAULT_FILTERS = [{ value: 'all', label: 'All' }];
 
@@ -268,25 +287,156 @@ export default function AdminOrdersPage({ embedded = false }) {
                         </div>
                       </td>
                     </tr>
-                    {isExpanded && (
-                      <tr key={`${order.id}-expanded`}>
-                        <td colSpan={11} className="px-4 py-3 bg-gray-50">
-                          <div className="text-xs text-konami-text-dim space-y-1">
-                            <p><span className="text-konami-text-muted">Payment Reference:</span> {order.paymentReference || order.zetupayReference || '-'}</p>
-                            <p><span className="text-konami-text-muted">Payment Provider:</span> {order.paymentProvider || 'zetupay'}</p>
-                            <p><span className="text-konami-text-muted">Payment Status:</span> {order.paymentStatus || '-'}</p>
-                            <p><span className="text-konami-text-muted">ZetuPay Tx ID:</span> {order.paymentTransactionId || order.zetupayTransactionId || '-'}</p>
-                            {order.disputeReason && <p><span className="text-konami-text-muted">Dispute Reason:</span> {order.disputeReason}</p>}
-                            <p><span className="text-konami-text-muted">Contact Phone:</span> {order.paymentPhone || '-'}</p>
-                            {isDisputed && order.paymentReference && (
-                              <p className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800">
-                                Refunds are done manually in ZetuPay: search reference <span className="font-mono">&quot;{order.paymentReference || order.zetupayReference}&quot;</span>, issue the refund, then mark the order Refunded.
-                              </p>
+                    {isExpanded && (() => {
+                      const stageMap =
+                        order.handoverStages && typeof order.handoverStages === 'object'
+                          ? order.handoverStages
+                          : {};
+                      const linkLabel =
+                        order.accountLinkTypeLabel ||
+                        accountLinkTypeLabel(order.accountLinkType || order.listingAccountLinkType);
+                      const evidence = Array.isArray(order.disputeEvidence) ? order.disputeEvidence : [];
+                      const replies = Array.isArray(order.disputeReplies) ? order.disputeReplies : [];
+                      const reason = order.disputeReasonLabel
+                        || (order.disputeReason ? disputeReasonLabel(order.disputeReason) : '');
+                      return (
+                        <tr key={`${order.id}-expanded`}>
+                          <td colSpan={11} className="px-4 py-4 bg-gray-50">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs text-konami-text-dim">
+                              <div className="space-y-1">
+                                <p className="font-heading text-[11px] font-bold uppercase tracking-wide text-konami-text-muted mb-1.5">
+                                  Payment
+                                </p>
+                                <p><span className="text-konami-text-muted">Payment Reference:</span> {order.paymentReference || order.zetupayReference || '-'}</p>
+                                <p><span className="text-konami-text-muted">Payment Provider:</span> {order.paymentProvider || 'zetupay'}</p>
+                                <p><span className="text-konami-text-muted">Payment Status:</span> {order.paymentStatus || '-'}</p>
+                                <p><span className="text-konami-text-muted">ZetuPay Tx ID:</span> {order.paymentTransactionId || order.zetupayTransactionId || '-'}</p>
+                                <p><span className="text-konami-text-muted">Contact Phone:</span> {order.paymentPhone || '-'}</p>
+                                <p>
+                                  <span className="text-konami-text-muted">Account link:</span>{' '}
+                                  {linkLabel || 'Not recorded'}
+                                  {order.linkedElsewhere
+                                    ? order.unlinkAcknowledged
+                                      ? ' - seller promised to unlink before handover'
+                                      : ' - no unlink promise recorded'
+                                    : ''}
+                                </p>
+                                {order.verificationDeadline && (
+                                  <p>
+                                    <span className="text-konami-text-muted">Checking window ends:</span>{' '}
+                                    {formatStageTime(order.verificationDeadline)}
+                                  </p>
+                                )}
+                                {isDisputed && order.paymentReference && (
+                                  <p className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded-lg text-yellow-800">
+                                    Refunds are done manually in ZetuPay: search reference <span className="font-mono">&quot;{order.paymentReference || order.zetupayReference}&quot;</span>, issue the refund, then mark the order Refunded.
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <p className="font-heading text-[11px] font-bold uppercase tracking-wide text-konami-text-muted mb-1.5">
+                                  Handover stages
+                                </p>
+                                <div className="space-y-1.5">
+                                  {HANDOVER_STAGES.map((stage) => {
+                                    const entry = stageMap[stage] && typeof stageMap[stage] === 'object' ? stageMap[stage] : {};
+                                    const ms = stageTimestampMs(order, stage);
+                                    const roleLabel = entry.role === 'seller' ? 'Seller' : entry.role === 'buyer' ? 'Buyer' : '';
+                                    const actor = entry.name && roleLabel ? `${entry.name} (${roleLabel})` : entry.name || roleLabel;
+                                    const optional = stage === 'buyer_logged_in' || stage === 'buyer_changed_credentials';
+                                    return (
+                                      <div key={stage} className="flex items-start gap-2">
+                                        <span
+                                          className={`mt-1 w-2 h-2 rounded-full shrink-0 ${ms != null ? 'bg-konami-blue' : 'bg-gray-300'}`}
+                                          aria-hidden="true"
+                                        />
+                                        <div className="min-w-0">
+                                          <span className={ms != null ? 'font-semibold text-konami-text' : 'text-konami-text-muted'}>
+                                            {HANDOVER_STAGE_LABELS[stage]}
+                                            {optional ? ' (optional)' : ''}
+                                          </span>
+                                          <span className="text-konami-text-muted">
+                                            {ms != null
+                                              ? ` - ${formatStageTime(ms)}${actor ? ` - ${actor}` : ''}`
+                                              : ' - not reached'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+
+                            {(reason || order.disputeDetails || evidence.length > 0 || replies.length > 0) && (
+                              <div className="mt-4 rounded-xl bg-red-50 border border-red-200 p-3 space-y-2 text-xs">
+                                <p className="font-heading text-[11px] font-bold uppercase tracking-wide text-red-700">
+                                  Buyer report
+                                </p>
+                                {reason && <p className="text-sm font-semibold text-konami-text">{reason}</p>}
+                                {order.disputeDetails && (
+                                  <p className="text-konami-text-dim whitespace-pre-wrap break-words">{order.disputeDetails}</p>
+                                )}
+                                {evidence.length > 0 && (
+                                  <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wide text-konami-text-muted mb-1">
+                                      Buyer screenshots ({evidence.length})
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                      {evidence.map((url, index) => (
+                                        <a
+                                          key={url}
+                                          href={url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="block w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-white"
+                                          aria-label={`Open buyer evidence screenshot ${index + 1}`}
+                                        >
+                                          <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                                        </a>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {replies.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <p className="text-[10px] font-bold uppercase tracking-wide text-konami-text-muted">
+                                      Seller replies ({replies.length})
+                                    </p>
+                                    {replies.map((reply, index) => (
+                                      <div key={reply.id || index} className="rounded-lg bg-white border border-gray-200 px-3 py-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <p className="text-[11px] font-bold text-konami-text">{reply.name || 'Seller'}</p>
+                                          <p className="text-[10px] text-konami-text-muted">{formatStageTime(reply.at)}</p>
+                                        </div>
+                                        <p className="text-xs mt-0.5 text-konami-text-dim whitespace-pre-wrap break-words">{reply.message}</p>
+                                        {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
+                                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                            {reply.evidence.map((url, evidenceIndex) => (
+                                              <a
+                                                key={url}
+                                                href={url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="block w-14 h-14 rounded-lg overflow-hidden border border-gray-200"
+                                                aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
+                                              >
+                                                <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                                              </a>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    )}
+                          </td>
+                        </tr>
+                      );
+                    })()}
                   </React.Fragment>
                 );
               })}

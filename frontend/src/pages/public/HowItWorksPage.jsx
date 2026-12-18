@@ -3,16 +3,16 @@ import { Search, ShoppingBag, CreditCard, MessageSquare, CheckCircle } from 'luc
 const steps = [
   { icon: Search, title: 'Browse Accounts', desc: 'Find the account that matches your budget and squad goals. Filter by tier, price, and more on the Browse page.' },
   { icon: ShoppingBag, title: 'Click Buy Now', desc: 'Select your perfect account and click Buy Now. Your order is created instantly.' },
-  { icon: CreditCard, title: 'Pay Securely', desc: 'Checkout is handled securely by ZetuPay via M-Pesa STK Push. Approve the prompt on your phone — your payment is held in escrow until you confirm delivery.' },
-  { icon: MessageSquare, title: 'Receive Your Account', desc: 'The seller submits the account login details privately inside your order. No passwords are ever shared in chat.' },
-  { icon: CheckCircle, title: 'Confirm & Done', desc: 'Mark the account as received — payment is released to the seller. Transaction complete.' },
+  { icon: CreditCard, title: 'Pay Securely', desc: 'Checkout is handled securely by ZetuPay via M-Pesa STK Push. Approve the prompt on your phone. Your payment is held in escrow until you confirm the account.' },
+  { icon: MessageSquare, title: 'Handover on WhatsApp', desc: 'Once payment is confirmed, chat with the seller on WhatsApp from your order page. The seller shares the login and reads out any Konami code sent to their email.' },
+  { icon: CheckCircle, title: 'Check & Confirm', desc: 'Log in, change the email and password, then tell the seller. They tap "Handover done" and you have 30 minutes to tap "Confirm, all good" or report a problem.' },
 ];
 
 const faqs = [
-  { q: 'Is my money safe?', a: 'Yes. Every payment is held in escrow until you confirm delivery. The seller only gets paid after you confirm you have received and verified the account.' },
-  { q: 'What if the seller doesn\'t deliver?', a: 'If the seller fails to deliver the account within 24 hours, you can raise a dispute. Our team will investigate and issue a full refund if the seller is at fault.' },
-  { q: 'How long does transfer take?', a: 'Most sellers complete the transfer within 24 hours. The chat system allows you to communicate directly with the seller for real-time updates.' },
-  { q: 'What payment methods are accepted?', a: 'M-Pesa STK Push powers all payments securely. At checkout you enter your M-Pesa number and approve the prompt on your phone — your payment is held in escrow until you confirm delivery.' },
+  { q: 'Is my money safe?', a: 'Yes. Every payment is held in escrow until you tap "Confirm, all good" or the 30-minute check window ends without a problem report. The seller is only paid after that.' },
+  { q: 'What if the seller doesn\'t deliver?', a: 'If the seller does not share the login within 5 hours, you can report a problem from your order page. Add a note and up to 3 screenshots, and our team will investigate. While a dispute is open, the seller cannot be paid.' },
+  { q: 'How long does transfer take?', a: 'Most sellers share the login within a few hours of payment. Once the seller taps "Handover done", you have 30 minutes to confirm or report a problem.' },
+  { q: 'What payment methods are accepted?', a: 'M-Pesa STK Push powers all payments securely. At checkout you enter your M-Pesa number and approve the prompt on your phone. Your payment is held in escrow until you confirm the account.' },
 ];
 
 export default function HowItWorksPage() {

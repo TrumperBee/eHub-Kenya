@@ -30,13 +30,13 @@ const STATES = {
     paymentStatus: 'paid',
     escrowStatus: 'held',
     terminal: false,
-    label: 'Awaiting Seller Delivery',
+    label: 'Awaiting Login Share',
   },
   credentials_submitted: {
     paymentStatus: 'paid',
     escrowStatus: 'held',
     terminal: false,
-    label: 'Account Details Submitted',
+    label: 'Login Shared',
   },
   completed: {
     paymentStatus: 'paid',

@@ -5,6 +5,8 @@
 // squad photos, price and the listing stats) so admin Sold Accounts cards stay
 // intact even if the listing document later changes or disappears.
 
+const { normalizeAccountLinkType } = require('./handoverStages');
+
 const MAX_SNAPSHOT_PHOTOS = 5;
 
 function text(value) {
@@ -50,6 +52,7 @@ function snapshotFromListing(listing = {}) {
     listingGoldCoins: amount(data.goldCoins),
     listingGp: amount(data.gp),
     listingFeaturedPlayers: playerList(data.featuredPlayers),
+    listingAccountLinkType: normalizeAccountLinkType(data.accountLinkType),
   };
 }
 

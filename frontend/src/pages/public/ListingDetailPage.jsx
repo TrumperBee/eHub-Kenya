@@ -9,6 +9,11 @@ import { PLATFORMS } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
 import { formatFridayLabel } from '../../utils/fridayUtils';
 import { normalizeSalesCount } from '../../utils/sellerTier';
+import {
+  accountLinkTypeLabel,
+  normalizeAccountLinkType,
+  requiresUnlinkAcknowledgment,
+} from '../../utils/handover';
 import { formatRelativeTime } from '../../utils/formatters';
 import SellerTierBadge from '../../components/common/SellerTierBadge';
 import TierBadge from '../../components/listings/TierBadge';
@@ -20,7 +25,7 @@ import SafeImage from '../../components/common/SafeImage';
 import Avatar from '../../components/common/Avatar';
 import CommentSection from '../../components/comments/CommentSection';
 import { toggleSaveListing, subscribeSavedListingIds } from '../../services/savedListingsService';
-import { ChevronDown, ChevronUp, Shield, Star, Circle, ChevronRight, Flame, ShoppingBag, Copy, Check, ExternalLink } from 'lucide-react';
+import { ChevronDown, ChevronUp, Shield, Star, Circle, ChevronRight, Flame, ShoppingBag, Copy, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const statRows = [
@@ -155,12 +160,17 @@ export default function ListingDetailPage() {
   const effectivePrice = dropLive && fridayDrop ? fridayDrop.dropPrice : listing.price;
   const dropGoLiveLabel = fridayDrop ? `${formatFridayLabel(fridayDrop.fridayDateISO)} (12:00 AM EAT)` : '';
 
+  const linkType = normalizeAccountLinkType(listing.accountLinkType);
+  const linkLabel = accountLinkTypeLabel(linkType);
+  const linkedElsewhere = requiresUnlinkAcknowledgment(linkType);
+
   const howItWorksSteps = [
     'Find your desired account and click "Buy Now"',
     'Pay securely via M-Pesa STK Push — approve the prompt on your phone',
-    'Your payment is held in escrow until you confirm delivery',
-    'The seller submits the eFootball account login details in your order',
-    'Confirm delivery to release funds to the seller',
+    'Your payment is held in escrow. Once confirmed, chat with the seller on WhatsApp from your order page',
+    'The seller shares the login details. If Konami asks for a code, the seller receives it by email and sends it to you',
+    'Log in, change the email and password, then tell the seller. They tap "Handover done"',
+    'Check the account and tap "Confirm, all good" within 30 minutes to release payment',
   ];
 
   return (
@@ -233,6 +243,18 @@ export default function ListingDetailPage() {
                 <span className="bg-konami-blue text-white rounded-full px-3 py-1 text-xs font-heading font-bold uppercase tracking-wide">
                   {platformInfo.icon} {platformInfo.label}
                 </span>
+                {linkLabel && (
+                  <span
+                    className="rounded-full px-3 py-1 text-xs font-heading font-bold uppercase tracking-wide"
+                    style={{
+                      background: linkedElsewhere ? '#FFFBEB' : '#F3F4F6',
+                      color: linkedElsewhere ? '#92400E' : '#374151',
+                      border: `1px solid ${linkedElsewhere ? '#FDE68A' : '#E5E7EB'}`,
+                    }}
+                  >
+                    {linkLabel}
+                  </span>
+                )}
                 <span className="badge-white rounded-full px-3 py-1 text-xs font-heading font-bold uppercase" style={{ border: '1px solid #003BFF' }}>
                   {listing.status.charAt(0).toUpperCase() + listing.status.slice(1)}
                 </span>
@@ -266,6 +288,30 @@ export default function ListingDetailPage() {
                 <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: '#6B7280' }}>
                   {listing.description || 'No description provided.'}
                 </p>
+
+                {linkLabel && (
+                  <div
+                    className="mt-4 rounded-xl p-4"
+                    style={{
+                      background: linkedElsewhere ? '#FFFBEB' : '#F5F7FF',
+                      border: linkedElsewhere ? '1px solid #FDE68A' : '1px solid #E5E7EB',
+                    }}
+                  >
+                    <p className="text-[11px] font-heading font-bold uppercase tracking-wide mb-1" style={{ color: '#6B7280' }}>
+                      How this account is linked
+                    </p>
+                    <p className="text-sm font-semibold" style={{ color: '#111111' }}>{linkLabel}</p>
+                    {linkedElsewhere ? (
+                      <p className="text-xs mt-1" style={{ color: '#92400E' }}>
+                        This account is linked to {linkLabel}. The seller has confirmed they will unlink it before handover so you can link your own account and play with no issues.
+                      </p>
+                    ) : (
+                      <p className="text-xs mt-1" style={{ color: '#6B7280' }}>
+                        This account uses a Konami ID only. There is no Google Play, Apple or Facebook link to remove.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

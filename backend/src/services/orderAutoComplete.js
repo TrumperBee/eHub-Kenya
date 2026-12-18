@@ -39,14 +39,17 @@ async function createNotification({ userId, title, message, type, orderId }) {
 }
 
 /**
- * Auto-complete orders where the 30-minute verification window has expired.
+ * Auto-complete orders where the 30-minute inspection window has expired.
  * Runs every 5 minutes.
- * 
+ *
  * Eligibility:
  * - Order status is 'awaiting_seller_delivery' or 'credentials_submitted'
- * - verificationStartedAt exists (buyer clicked "Show Password")
+ * - verificationStartedAt exists (seller tapped "Handover done")
  * - verification window has expired (now >= verificationStartedAt + 30 min)
  * - No open dispute
+ *
+ * Completion releases escrow and queues the payout for admin processing
+ * (`payoutStatus: 'payout_pending_admin_manual'`).
  */
 async function autoCompleteExpiredVerificationOrders({ nowMs = Date.now(), limit = 100 } = {}) {
   const results = { scanned: 0, completed: 0, failed: 0 };
@@ -127,26 +130,26 @@ async function autoCompleteExpiredVerificationOrders({ nowMs = Date.now(), limit
       await Promise.allSettled([
         createNotification({
           userId: freshOrder.buyerId,
-          title: 'Order Auto-Completed',
-          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" has been automatically completed. If you have issues, contact admin immediately.`,
+          title: 'Order Completed',
+          message: `The 30-minute check window for "${freshOrder.listingTitle || 'the listing'}" ended, so the order is now complete and the payout is queued. Contact admin on WhatsApp if you have an issue.`,
           type: 'alert',
           orderId: doc.id,
         }),
         createNotification({
           userId: freshOrder.sellerId,
           title: 'Order Completed',
-          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" is complete. Payout will be sent to your M-Pesa shortly.`,
+          message: `Your order for "${freshOrder.listingTitle || 'the listing'}" is complete. Your payout is queued for admin processing.`,
           type: 'payment',
           orderId: doc.id,
         }),
         sendPushToUser(freshOrder.buyerId, {
-          title: 'Order Auto-Completed',
-          body: 'Your order was automatically completed. Contact admin if you have issues.',
+          title: 'Order Completed',
+          body: 'The 30-minute check window ended. Contact admin on WhatsApp if you have an issue.',
           url: `/orders/${doc.id}`,
         }),
         sendPushToUser(freshOrder.sellerId, {
           title: 'Order Completed',
-          body: 'Payout will be sent to your M-Pesa shortly.',
+          body: 'Your payout is queued for admin processing.',
           url: '/transfer-room',
         }),
       ]);

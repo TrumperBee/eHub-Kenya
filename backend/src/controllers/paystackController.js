@@ -9,6 +9,10 @@ const {
 const { reconcileAsync } = require('../services/statsRecoService');
 const { canonicalStatus, assertValidTransition } = require('../services/orderStateMachine');
 const { snapshotFromListing } = require('../services/listingSnapshot');
+const {
+  loadHandoverContacts,
+  paymentConfirmedStagePatch,
+} = require('../services/paymentOutcomeService');
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'ochiengv250@gmail.com';
 
@@ -295,10 +299,16 @@ async function processSuccessfulPayment(reference) {
 
     assertValidTransition(current.status, 'awaiting_seller_delivery');
 
+    const now = admin.firestore.Timestamp.now();
+    const contacts = await loadHandoverContacts(tx, current);
+
     tx.update(orderRef, {
       status: 'awaiting_seller_delivery',
       paymentStatus: 'paid',
       escrowStatus: 'held',
+      paidAt: now,
+      ...paymentConfirmedStagePatch(current, now),
+      ...contacts,
       paymentTransactionId: transaction.id ? transaction.id.toString() : null,
       paymentChannel: transaction.channel || null,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -311,6 +321,9 @@ async function processSuccessfulPayment(reference) {
       paymentStatus: 'paid',
       escrowStatus: 'held',
       paymentChannel: transaction.channel || null,
+      paidAt: now,
+      ...contacts,
+      ...paymentConfirmedStagePatch(current, now),
     };
   });
 
@@ -370,7 +383,7 @@ function runPaymentSideEffects(order, transaction, orderId) {
     senderId: 'system',
     senderDisplayName: 'eFootball Hub Kenya',
     senderRole: 'system',
-    content: `Payment of KES ${(transaction.amount / 100).toLocaleString()} confirmed via ${transaction.channel || 'Paystack'}. The order chat is now open. Seller: submit the buyer's eFootball account login details from the order page. Buyer: once the seller submits the account details, verify the login and confirm delivery.`,
+    content: `Payment of KES ${(transaction.amount / 100).toLocaleString()} confirmed via ${transaction.channel || 'Paystack'}. The order chat is now open. Chat on WhatsApp from the order page to complete the handover: the seller shares the login, the buyer changes the email and password, then the seller taps Handover done.`,
     messageType: 'system',
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   }));
@@ -378,8 +391,8 @@ function runPaymentSideEffects(order, transaction, orderId) {
   if (order.buyerId) {
     safeSideEffect('buyer notification', () => createNotification({
       userId: order.buyerId,
-      title: 'Payment Confirmed!',
-      message: `Your payment for "${order.listingTitle || 'the listing'}" was successful. The seller has been notified to submit the account details.`,
+      title: 'Payment Confirmed',
+      message: `Your payment for "${order.listingTitle || 'the listing'}" was successful. Chat with the seller on WhatsApp to start the handover.`,
       type: 'payment',
       orderId,
     }));
@@ -388,8 +401,8 @@ function runPaymentSideEffects(order, transaction, orderId) {
   if (order.sellerId) {
     safeSideEffect('seller notification', () => createNotification({
       userId: order.sellerId,
-      title: 'NEW PAID ORDER',
-      message: `The buyer has paid for "${order.listingTitle || 'your listing'}". Submit the account details from your Orders page.`,
+      title: 'New Sale — Share the Login',
+      message: `The buyer has paid for "${order.listingTitle || 'your listing'}". Chat with the buyer on WhatsApp and share the login details to start the handover.`,
       type: 'order',
       orderId,
     }));

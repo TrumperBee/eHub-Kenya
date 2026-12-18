@@ -22,6 +22,7 @@ const FULL_LISTING = {
   goldCoins: 1200,
   gp: 850,
   featuredPlayers: ['Messi', '', 'Mbappe', 'Messi', 42],
+  accountLinkType: 'Google Play',
 };
 
 test('snapshotFromListing captures the full listing detail set', () => {
@@ -38,6 +39,7 @@ test('snapshotFromListing captures the full listing detail set', () => {
     listingGoldCoins: 1200,
     listingGp: 850,
     listingFeaturedPlayers: ['Messi', 'Mbappe', 'Messi'],
+    listingAccountLinkType: 'google_play',
   });
 });
 
@@ -54,6 +56,8 @@ test('snapshotFromListing tolerates missing/legacy fields', () => {
   assert.equal(snapshot.listingPrice, 0);
   assert.equal(snapshot.listingLevel, 'Gold 2');
   assert.deepEqual(snapshot.listingFeaturedPlayers, []);
+  // Legacy listings without an account link type normalise to an empty string.
+  assert.equal(snapshot.listingAccountLinkType, '');
 });
 
 test('snapshotFromListing caps photos', () => {

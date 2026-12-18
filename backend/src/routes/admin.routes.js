@@ -22,6 +22,10 @@ const { sendSellerApprovedEmail, sendSellerPayoutSentEmail } = require('../servi
 const { notifySellerPayoutSent } = require('../services/payoutNotification');
 const { sellerPayout } = require('../utils/payouts');
 const {
+  normalizeAccountLinkType,
+  requiresUnlinkAcknowledgment,
+} = require('../services/handoverStages');
+const {
   getPlatformFeePercent,
   getOrders,
   getPayouts,
@@ -337,7 +341,23 @@ router.post('/create-listing-as-seller', verifyFirebaseToken, requireAdmin, asyn
       gp,
       featuredPlayers,
       photoUrls,
+      accountLinkType,
+      unlinkAcknowledged,
     } = req.body;
+
+    const normalizedLinkType = normalizeAccountLinkType(accountLinkType);
+    if (!normalizedLinkType) {
+      return res.status(400).json({
+        success: false,
+        error: 'Select how the account is linked (Konami ID only, Google Play, Apple, Facebook or Other).',
+      });
+    }
+    if (requiresUnlinkAcknowledgment(normalizedLinkType) && unlinkAcknowledged !== true) {
+      return res.status(400).json({
+        success: false,
+        error: 'Confirm the account will be unlinked before handover.',
+      });
+    }
 
     // Validate required fields
     if (!sellerId || !title || !description || !tier || !platform || !price) {
@@ -406,6 +426,8 @@ router.post('/create-listing-as-seller', verifyFirebaseToken, requireAdmin, asyn
       goldCoins: Number(goldCoins) || 0,
       gp: Number(gp) || 0,
       featuredPlayers: Array.isArray(featuredPlayers) ? featuredPlayers : [],
+      accountLinkType: normalizedLinkType,
+      unlinkAcknowledged: requiresUnlinkAcknowledgment(normalizedLinkType) ? unlinkAcknowledged === true : false,
       photos: uploadedPhotoUrls,
       status: 'active',
       viewCount: 0,

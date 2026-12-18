@@ -5,6 +5,8 @@ import { useAuth } from '../../context/AuthContext';
 import { getListingById, updateListing } from '../../services/listingsService';
 import { uploadListingImages } from '../../services/paymentService';
 import { PLATFORMS } from '../../utils/constants';
+import { normalizeAccountLinkType, requiresUnlinkAcknowledgment } from '../../utils/handover';
+import AccountLinkField from '../../components/listings/AccountLinkField';
 import TierBadge from '../../components/listings/TierBadge';
 import toast from 'react-hot-toast';
 
@@ -32,6 +34,7 @@ export default function EditListingPage() {
 
   const [form, setForm] = useState({
     title: '', tier: '', platform: 'android',
+    accountLinkType: '', unlinkAcknowledged: false,
     goldCoins: '', gp: '',
     featuredPlayers: [], existingPhotos: [],
     description: '', price: '', status: 'active',
@@ -46,6 +49,8 @@ export default function EditListingPage() {
         title: listing.title || '',
         tier: listing.tier || '',
         platform: listing.platform || 'android',
+        accountLinkType: normalizeAccountLinkType(listing.accountLinkType) || '',
+        unlinkAcknowledged: listing.unlinkAcknowledged === true,
         goldCoins: listing.goldCoins?.toString() || '',
         gp: listing.gp?.toString() || '',
         featuredPlayers: listing.featuredPlayers || [],
@@ -88,6 +93,11 @@ export default function EditListingPage() {
     const errs = {};
     if (!form.title || form.title.length > 80) errs.title = 'Title is required (max 80 chars)';
     if (!form.tier) errs.tier = 'Select a tier';
+    const linkType = normalizeAccountLinkType(form.accountLinkType);
+    if (!linkType) errs.accountLinkType = 'Select how the account is linked';
+    if (requiresUnlinkAcknowledgment(linkType) && !form.unlinkAcknowledged) {
+      errs.unlinkAcknowledged = 'Confirm that you will unlink this account before handover';
+    }
     if (form.description.length < 30) errs.description = 'Description min 30 characters';
     if (form.description.length > 1000) errs.description = 'Description max 1000 characters';
     const price = Number(form.price);
@@ -118,11 +128,14 @@ export default function EditListingPage() {
     }
 
     try {
+      const linkType = normalizeAccountLinkType(form.accountLinkType);
       await updateListing(id, {
         title: form.title,
         description: form.description,
         tier: form.tier,
         platform: form.platform || 'android',
+        accountLinkType: linkType,
+        unlinkAcknowledged: requiresUnlinkAcknowledgment(linkType) ? form.unlinkAcknowledged === true : false,
         price: Number(form.price),
         photos: photoUrls,
         goldCoins: Number(form.goldCoins) || 0,
@@ -223,6 +236,18 @@ export default function EditListingPage() {
                   Which platform is this account on? Apple sign-in accounts are iOS-only and cannot be played on Android.
                 </p>
               </div>
+              <AccountLinkField
+                value={form.accountLinkType}
+                onChange={(type) => setForm((p) => ({
+                  ...p,
+                  accountLinkType: type,
+                  unlinkAcknowledged: requiresUnlinkAcknowledgment(type) ? p.unlinkAcknowledged : false,
+                }))}
+                unlinkAcknowledged={form.unlinkAcknowledged}
+                onUnlinkChange={(checked) => setForm((p) => ({ ...p, unlinkAcknowledged: checked }))}
+                error={errors.accountLinkType}
+                checkboxError={errors.unlinkAcknowledged}
+              />
             </div>
           </div>
 

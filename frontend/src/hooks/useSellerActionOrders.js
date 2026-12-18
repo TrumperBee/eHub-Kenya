@@ -4,7 +4,7 @@ import { db } from '../services/firebase';
 import { ACTIONS_REQUIRED_STATUSES } from '../pages/seller/tabs/ordersConstants';
 
 // Real-time count of orders where the seller still has to act:
-// the buyer paid and is waiting for the seller to submit account details.
+// the buyer paid and is waiting for the seller to share the login details.
 // Reuses the existing sellerId + createdAt query so no new composite index is needed.
 export default function useSellerActionOrders(uid) {
   const [count, setCount] = useState(0);

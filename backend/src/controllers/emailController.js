@@ -6,6 +6,7 @@ const { admin, adminDb } = require('../services/firebaseAdmin');
 const {
   sendBuyerPaymentConfirmedEmail,
   sendBuyerCredentialsReadyEmail,
+  sendBuyerHandoverDoneEmail,
   sendOrderCompletedEmail,
   sendDisputeRaisedEmail,
   sendDisputeResolvedEmail,
@@ -56,6 +57,8 @@ async function sendTemplateSample(type, to) {
       return sendBuyerPaymentConfirmedEmail(sampleOrder(to));
     case 'credentials_ready':
       return sendBuyerCredentialsReadyEmail(sampleOrder(to));
+    case 'handover_done':
+      return sendBuyerHandoverDoneEmail(sampleOrder(to));
     case 'order_completed':
       return sendOrderCompletedEmail({ ...sampleOrder(to), buyerEmail: to, sellerId: null });
     case 'dispute_submitted':

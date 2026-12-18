@@ -7,6 +7,8 @@ import { submitDrop } from '../../services/fridayDropsService';
 import { validateDropPrice } from '../../services/fridayDropGuard';
 import { uploadListingImages } from '../../services/paymentService';
 import { PLATFORMS } from '../../utils/constants';
+import { normalizeAccountLinkType, requiresUnlinkAcknowledgment } from '../../utils/handover';
+import AccountLinkField from '../../components/listings/AccountLinkField';
 import TierBadge from '../../components/listings/TierBadge';
 import toast from 'react-hot-toast';
 
@@ -36,6 +38,8 @@ export default function CreateListingPage() {
     title: '',
     tier: '',
     platform: 'android',
+    accountLinkType: '',
+    unlinkAcknowledged: false,
     goldCoins: '',
     gp: '',
     featuredPlayers: [],
@@ -93,6 +97,11 @@ export default function CreateListingPage() {
     const description = form.description.trim();
     if (!title || title.length > 80) errs.title = 'Title is required (max 80 chars)';
     if (!form.tier) errs.tier = 'Select a tier';
+    const linkType = normalizeAccountLinkType(form.accountLinkType);
+    if (!linkType) errs.accountLinkType = 'Select how the account is linked';
+    if (requiresUnlinkAcknowledgment(linkType) && !form.unlinkAcknowledged) {
+      errs.unlinkAcknowledged = 'Confirm that you will unlink this account before handover';
+    }
     if (description.length < 30) errs.description = 'Description must be at least 30 characters';
     if (description.length > 1000) errs.description = 'Description max 1000 characters';
     const price = Number(form.price);
@@ -129,6 +138,7 @@ export default function CreateListingPage() {
     }
 
     try {
+      const linkType = normalizeAccountLinkType(form.accountLinkType);
       const listingRef = await createListing({
         sellerId: userProfile.uid,
         sellerDisplayName: userProfile.sellerDisplayName || userProfile.displayName,
@@ -138,6 +148,8 @@ export default function CreateListingPage() {
         description: form.description.trim(),
         tier: form.tier,
         platform: form.platform || 'android',
+        accountLinkType: linkType,
+        unlinkAcknowledged: requiresUnlinkAcknowledgment(linkType) ? form.unlinkAcknowledged === true : false,
         price: Number(form.price),
         photos: photoUrls,
         goldCoins: Number(form.goldCoins) || 0,
@@ -252,6 +264,19 @@ export default function CreateListingPage() {
                   Which platform is this account on? Apple sign-in accounts are iOS-only and cannot be played on Android.
                 </p>
               </div>
+
+              <AccountLinkField
+                value={form.accountLinkType}
+                onChange={(type) => setForm((p) => ({
+                  ...p,
+                  accountLinkType: type,
+                  unlinkAcknowledged: requiresUnlinkAcknowledgment(type) ? p.unlinkAcknowledged : false,
+                }))}
+                unlinkAcknowledged={form.unlinkAcknowledged}
+                onUnlinkChange={(checked) => setForm((p) => ({ ...p, unlinkAcknowledged: checked }))}
+                error={errors.accountLinkType}
+                checkboxError={errors.unlinkAcknowledged}
+              />
 
             </div>
           </div>

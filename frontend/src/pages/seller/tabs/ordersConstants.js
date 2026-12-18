@@ -1,8 +1,8 @@
 // Single source of truth for the seller Orders tab: status filters, actionable
-// statuses and the seller-facing status labels (requirement: NEW PAID ORDER →
-// ACCOUNT DETAILS REQUIRED, ACCOUNT DETAILS SUBMITTED → WAITING FOR BUYER,
-// COMPLETED → SALE COMPLETE, DISPUTED → PAYMENT ON HOLD — ADMIN REVIEW,
-// REFUNDED → ORDER REFUNDED). Buyers and admin keep their own labels.
+// statuses and the seller-facing status labels (NEW PAID ORDER → share the
+// login, LOGIN SHARED → waiting for the buyer to change the email and for the
+// seller to tap Handover done, COMPLETED → SALE COMPLETE, DISPUTED → PAYMENT
+// ON HOLD — ADMIN REVIEW, REFUNDED → ORDER REFUNDED).
 
 export const ACTIONS_REQUIRED_STATUSES = ['awaiting_seller_delivery', 'payment_confirmed'];
 

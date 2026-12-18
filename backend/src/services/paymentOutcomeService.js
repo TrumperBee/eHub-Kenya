@@ -4,6 +4,69 @@ const { sendSellerPaymentReceivedEmail } = require('./emailService');
 const { sendPushToUser } = require('./pushService');
 
 /**
+ * Resolve the buyer/seller contact numbers to snapshot onto the order. They
+ * are written only when payment succeeds so the two parties can reach each
+ * other on WhatsApp during the handover — never while payment is pending.
+ * Called inside the payment-success transaction (reads only).
+ */
+async function loadHandoverContacts(tx, current) {
+  const sellerContactRef = current.sellerId
+    ? adminDb.doc(`users/${current.sellerId}/private/contact`)
+    : null;
+  const buyerContactRef = current.buyerId
+    ? adminDb.doc(`users/${current.buyerId}/private/contact`)
+    : null;
+  const sellerSnap = sellerContactRef ? await tx.get(sellerContactRef) : null;
+  const buyerSnap = buyerContactRef ? await tx.get(buyerContactRef) : null;
+  const sellerContact = sellerSnap && sellerSnap.exists ? sellerSnap.data() : {};
+  const buyerContact = buyerSnap && buyerSnap.exists ? buyerSnap.data() : {};
+
+  const sellerPhone =
+    sellerContact.phoneNumber ||
+    sellerContact.sellerWhatsapp ||
+    sellerContact.whatsappNumber ||
+    current.sellerPhone ||
+    '';
+  const sellerWhatsapp =
+    sellerContact.whatsappNumber ||
+    sellerContact.sellerWhatsapp ||
+    sellerContact.phoneNumber ||
+    current.sellerWhatsapp ||
+    '';
+  const buyerPaymentPhone = current.buyerPhone || current.phone || current.paymentPhone || '';
+  const buyerPhone =
+    buyerContact.whatsappNumber ||
+    buyerContact.phoneNumber ||
+    buyerPaymentPhone;
+  const buyerWhatsapp =
+    buyerContact.whatsappNumber ||
+    buyerContact.phoneNumber ||
+    current.buyerWhatsapp ||
+    buyerPaymentPhone;
+
+  return { sellerPhone, sellerWhatsapp, buyerPhone, buyerWhatsapp };
+}
+
+/** Handover starts at payment_confirmed when the payment succeeds. */
+function paymentConfirmedStagePatch(current, now) {
+  const existing = current.handoverStages && typeof current.handoverStages === 'object'
+    ? { ...current.handoverStages }
+    : {};
+  if (!existing.payment_confirmed || !existing.payment_confirmed.at) {
+    existing.payment_confirmed = {
+      at: now,
+      by: current.buyerId || '',
+      role: 'buyer',
+      name: current.buyerDisplayName || 'Buyer',
+    };
+  }
+  return {
+    handoverStage: current.handoverStage || 'payment_confirmed',
+    handoverStages: existing,
+  };
+}
+
+/**
  * Shared payment outcome processing for ZetuPay orders. Used by the webhook,
  * the client status endpoint, and the background sweep, so every path applies
  * exactly the same transitions and side effects.
@@ -122,12 +185,16 @@ async function processSuccessfulPayment(orderId, event = {}) {
       data.mpesaReceiptNumber ||
       null;
     const paymentKey = event.paymentKey || data.paymentKey || current.zetupayPaymentKey || null;
+    const contacts = await loadHandoverContacts(tx, current);
+    const now = admin.firestore.Timestamp.now();
 
     tx.update(orderRef, {
       status: 'awaiting_seller_delivery',
       paymentStatus: 'paid',
       escrowStatus: 'held',
-      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      paidAt: now,
+      ...paymentConfirmedStagePatch(current, now),
+      ...contacts,
       paidAmount: Number.isFinite(paidAmount) ? paidAmount : null,
       zetupayTransactionId: transactionId != null ? String(transactionId) : null,
       zetupayPaymentKey: paymentKey,
@@ -170,32 +237,32 @@ async function processSuccessfulPayment(orderId, event = {}) {
   createNotification({
     userId: state.buyerId,
     title: 'Payment Confirmed',
-    message: `Your payment for "${state.listingTitle || 'the listing'}" was successful. The seller has been notified to transfer the account.`,
+    message: `Your payment for "${state.listingTitle || 'the listing'}" was successful. Chat with the seller on WhatsApp to start the handover.`,
     type: 'payment',
     orderId,
   });
   createNotification({
     userId: state.sellerId,
-    title: 'New Sale — Transfer Account Now',
-    message: `The buyer has paid for "${state.listingTitle || 'your listing'}". Submit the account details from your Orders page.`,
+    title: 'New Sale — Share the Login',
+    message: `The buyer has paid for "${state.listingTitle || 'your listing'}". Chat with the buyer on WhatsApp and share the login details to start the handover.`,
     type: 'order',
     orderId,
   });
   bumpStats();
 
   // Trusted event: the payment transaction committed. Notify the seller that
-  // they must deliver the account. Idempotent and non-throwing.
+  // they must start the handover. Idempotent and non-throwing.
   await sendSellerPaymentReceivedEmail({ ...state, id: orderId });
 
   // Web Push (closed-tab alerts). Never throws, so payment flow is unaffected.
   await sendPushToUser(state.sellerId, {
-    title: 'New Sale!',
-    body: `${state.listingTitle || 'Your listing'} sold for KES ${state.amount}`,
+    title: 'New Sale',
+    body: `${state.listingTitle || 'Your listing'} sold for KES ${state.amount}. Chat with the buyer on WhatsApp to start the handover.`,
     url: '/transfer-room',
   });
   await sendPushToUser(state.buyerId, {
     title: 'Payment Confirmed',
-    body: 'Your payment was received. Awaiting account transfer.',
+    body: 'Your payment was received. Chat with the seller on WhatsApp to start the handover.',
     url: `/orders/${orderId}`,
   });
 
@@ -252,4 +319,6 @@ module.exports = {
   processFailedPayment,
   releaseReservation,
   createNotification,
+  loadHandoverContacts,
+  paymentConfirmedStagePatch,
 };

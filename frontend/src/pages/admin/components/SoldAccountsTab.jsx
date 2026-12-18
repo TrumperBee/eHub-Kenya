@@ -22,6 +22,14 @@ import { formatKES } from '../../../utils/formatters';
 import { resolveImageUrl } from '../../../utils/imageUrl';
 import { encodeWhatsAppText, normalizeWhatsAppNumber } from '../../../utils/whatsapp';
 import { formatMpesaNumber } from '../../../utils/payoutContact';
+import {
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  accountLinkTypeLabel,
+  disputeReasonLabel,
+  stageTimestampMs,
+  toMillis,
+} from '../../../utils/handover';
 
 /**
  * Sold Accounts tab shared by the Super Admin Command Center and the
@@ -61,8 +69,8 @@ const C = {
 
 const FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'waiting_delivery', label: 'Waiting for delivery' },
-  { id: 'verifying', label: 'Verifying' },
+  { id: 'waiting_delivery', label: 'Awaiting login share' },
+  { id: 'verifying', label: 'Checking account' },
   { id: 'completed', label: 'Completed' },
   { id: 'disputed', label: 'Disputed' },
 ];
@@ -79,8 +87,9 @@ const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 function formatDateTime(value) {
-  if (!value) return '-';
-  const date = new Date(value);
+  const ms = toMillis(value);
+  if (ms == null) return '-';
+  const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return '-';
   return date.toLocaleString('en-KE', {
     day: '2-digit',
@@ -309,22 +318,29 @@ function SoldAccountCard({
   const title = account.title || 'Untitled listing';
   const photos = Array.isArray(account.photos) ? account.photos : [];
   const stage = account.stage || 'completed';
+  const linkLabel = account.accountLinkTypeLabel || accountLinkTypeLabel(account.accountLinkType);
+  const linkedElsewhere = Boolean(account.linkedElsewhere);
+  const disputeReason = account.disputeReason
+    ? account.disputeReasonLabel || disputeReasonLabel(account.disputeReason)
+    : '';
+  const disputeEvidence = Array.isArray(account.disputeEvidence) ? account.disputeEvidence : [];
+  const disputeReplies = Array.isArray(account.disputeReplies) ? account.disputeReplies : [];
 
   const chips = [
     { key: 'payment', label: 'Payment confirmed', active: Boolean(account.paymentConfirmed), tone: 'blue' },
     {
       key: 'waiting',
-      label: 'Waiting for seller credentials',
+      label: 'Awaiting login share',
       active: stage === 'waiting_delivery',
       tone: 'yellow',
     },
     {
       key: 'submitted',
-      label: 'Credentials submitted',
+      label: 'Login shared',
       active: Boolean(account.credentialsSubmitted),
       tone: 'blue',
     },
-    { key: 'verifying', label: 'Buyer verifying', active: Boolean(account.buyerVerifying), tone: 'blue' },
+    { key: 'verifying', label: 'Buyer checking account', active: Boolean(account.buyerVerifying), tone: 'blue' },
     { key: 'completed', label: 'Completed', active: stage === 'completed', tone: 'green' },
     { key: 'disputed', label: 'Disputed', active: stage === 'disputed', tone: 'red' },
   ];
@@ -415,6 +431,19 @@ function SoldAccountCard({
             {stat}
           </span>
         ))}
+        {linkLabel && (
+          <span
+            className="inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-bold"
+            style={
+              linkedElsewhere
+                ? { background: C.orangeBg, color: C.orange, border: `1px solid ${C.orangeBorder}` }
+                : { background: C.surface, color: C.textMuted, border: `1px solid ${C.border}` }
+            }
+          >
+            Linked: {linkLabel}
+            {linkedElsewhere ? (account.unlinkAcknowledged ? ' - unlink promised' : ' - unlink not confirmed') : ''}
+          </span>
+        )}
       </div>
 
       <p className="mt-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words" style={{ color: '#374151' }}>
@@ -447,7 +476,7 @@ function SoldAccountCard({
           }}
         >
           <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
-            Credentials submitted
+            Login shared
           </p>
           <p
             className="text-base sm:text-lg font-extrabold"
@@ -496,9 +525,84 @@ function SoldAccountCard({
           <AlertTriangle size={15} className="shrink-0 mt-0.5" />
           <span>
             {wait.warning === 'red'
-              ? 'Over 24 hours without credentials. Escalate to the seller now.'
-              : 'Over 5 hours without credentials. Seller reminder needed.'}
+              ? 'Over 24 hours without the login shared. Escalate to the seller now.'
+              : 'Over 5 hours without the login shared. Seller reminder needed.'}
           </span>
+        </div>
+      )}
+
+      {(disputeReason || account.disputeDetails || disputeEvidence.length > 0 || disputeReplies.length > 0) && (
+        <div
+          className="mt-3 rounded-xl px-3 py-2.5 space-y-2"
+          style={{ background: C.redBg, border: `1px solid ${C.redBorder}` }}
+        >
+          <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.red }}>
+            Buyer report
+          </p>
+          {disputeReason && (
+            <p className="text-xs font-bold" style={{ color: C.text }}>{disputeReason}</p>
+          )}
+          {account.disputeDetails && (
+            <p className="text-xs whitespace-pre-wrap break-words" style={{ color: '#4B5563' }}>
+              {account.disputeDetails}
+            </p>
+          )}
+          {disputeEvidence.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {disputeEvidence.slice(0, 3).map((url, index) => (
+                <a
+                  key={url}
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block w-16 h-16 rounded-lg overflow-hidden"
+                  style={{ border: `1px solid ${C.border}`, background: '#FFFFFF' }}
+                  aria-label={`Open buyer evidence screenshot ${index + 1}`}
+                >
+                  <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                </a>
+              ))}
+            </div>
+          )}
+          {disputeReplies.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
+                Seller replies ({disputeReplies.length})
+              </p>
+              {disputeReplies.map((reply, index) => (
+                <div
+                  key={reply.id || index}
+                  className="rounded-lg px-2.5 py-2"
+                  style={{ background: '#FFFFFF', border: `1px solid ${C.border}` }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold" style={{ color: C.text }}>{reply.name || 'Seller'}</p>
+                    <p className="text-[10px]" style={{ color: C.textMuted }}>{formatDateTime(reply.at)}</p>
+                  </div>
+                  <p className="text-xs mt-0.5 whitespace-pre-wrap break-words" style={{ color: '#4B5563' }}>
+                    {reply.message}
+                  </p>
+                  {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {reply.evidence.slice(0, 3).map((url, evidenceIndex) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block w-14 h-14 rounded-lg overflow-hidden"
+                          style={{ border: `1px solid ${C.border}` }}
+                          aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
+                        >
+                          <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -758,12 +862,19 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
   const credentialsText = order?.credentials?.email
     ? `Email: ${order.credentials.email}\nPassword: ${order.credentials.password || ''}`
     : '';
+  const stageMap = order?.handoverStages && typeof order.handoverStages === 'object' ? order.handoverStages : {};
+  const orderLinkLabel =
+    order?.accountLinkTypeLabel || accountLinkTypeLabel(order?.accountLinkType || order?.listingAccountLinkType);
+  const orderEvidence = Array.isArray(order?.disputeEvidence) ? order.disputeEvidence : [];
+  const orderReplies = Array.isArray(order?.disputeReplies) ? order.disputeReplies : [];
+  const orderDisputeReason = order?.disputeReasonLabel
+    || (order?.disputeReason ? disputeReasonLabel(order.disputeReason) : '');
 
   const handleCopyCredentials = async () => {
     if (!credentialsText) return;
     const ok = await copyToClipboard(credentialsText);
-    if (ok) toast.success('Credentials copied');
-    else toast.error('Could not copy credentials');
+    if (ok) toast.success('Login details copied');
+    else toast.error('Could not copy login details');
   };
 
   return (
@@ -865,36 +976,136 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
             </h3>
             <div className="rounded-xl px-3" style={{ border: `1px solid ${C.border}` }}>
               <TimelineRow label="Order created" time={order.createdAt} />
-              <TimelineRow label="Payment confirmed" time={order.paidAt} />
-              <TimelineRow label="Credentials submitted" time={order.credentialsSubmittedAt} />
-              <TimelineRow label="Verification started" time={order.verificationStartedAt} />
+              {HANDOVER_STAGES.map((stage) => {
+                const entry = stageMap[stage] && typeof stageMap[stage] === 'object' ? stageMap[stage] : {};
+                const ms = stageTimestampMs(order, stage);
+                const roleLabel = entry.role === 'seller' ? 'Seller' : entry.role === 'buyer' ? 'Buyer' : '';
+                const actor = entry.name && roleLabel ? `${entry.name} (${roleLabel})` : entry.name || roleLabel;
+                const stageLabel = HANDOVER_STAGE_LABELS[stage] || entry.label || stage;
+                return (
+                  <TimelineRow
+                    key={stage}
+                    label={`${stageLabel}${actor ? ` - ${actor}` : ''}${stage === 'buyer_logged_in' || stage === 'buyer_changed_credentials' ? ' (optional)' : ''}`}
+                    time={ms}
+                  />
+                );
+              })}
               <TimelineRow label="Completed" time={order.completedAt} />
-              {order.disputedAt && <TimelineRow label="Disputed" time={order.disputedAt} />}
+              {order.disputedAt && <TimelineRow label="Reported a problem" time={order.disputedAt} />}
               {order.resolvedAt && <TimelineRow label="Resolved" time={order.resolvedAt} />}
             </div>
           </div>
 
-          {(order.disputed || order.disputeReason || order.status === 'disputed') && (
-            <div className="rounded-xl px-3 py-3" style={{ background: C.redBg, border: `1px solid ${C.redBorder}` }}>
-              <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: C.red }}>Dispute</h3>
-              <p className="mt-1 text-sm break-words" style={{ color: C.text }}>
-                {order.disputeReason || 'No reason recorded.'}
+          {(order.disputed || order.disputeReason || order.status === 'disputed' || orderEvidence.length > 0 || orderReplies.length > 0) && (
+            <div className="rounded-xl px-3 py-3 space-y-2" style={{ background: C.redBg, border: `1px solid ${C.redBorder}` }}>
+              <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: C.red }}>Buyer report</h3>
+              <p className="text-sm font-semibold break-words" style={{ color: C.text }}>
+                {orderDisputeReason || 'No reason recorded.'}
               </p>
-              {order.disputeDetails && order.disputeDetails !== order.disputeReason && (
-                <p className="mt-1 text-xs break-words" style={{ color: C.textMuted }}>{order.disputeDetails}</p>
+              {order.disputeDetails && (
+                <p className="text-xs break-words whitespace-pre-wrap" style={{ color: C.textMuted }}>{order.disputeDetails}</p>
               )}
               {order.disputeStatus && (
-                <p className="mt-1 text-[11px] font-semibold" style={{ color: C.textMuted }}>
+                <p className="text-[11px] font-semibold" style={{ color: C.textMuted }}>
                   Dispute status: {order.disputeStatus}
                 </p>
+              )}
+              {orderEvidence.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wide mb-1" style={{ color: C.textMuted }}>
+                    Buyer screenshots ({orderEvidence.length})
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {orderEvidence.map((url, index) => (
+                      <a
+                        key={url}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block w-16 h-16 rounded-lg overflow-hidden"
+                        style={{ border: `1px solid ${C.border}`, background: '#FFFFFF' }}
+                        aria-label={`Open buyer evidence screenshot ${index + 1}`}
+                      >
+                        <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {orderReplies.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
+                    Seller replies ({orderReplies.length})
+                  </p>
+                  {orderReplies.map((reply, index) => (
+                    <div
+                      key={reply.id || index}
+                      className="rounded-lg px-2.5 py-2"
+                      style={{ background: '#FFFFFF', border: `1px solid ${C.border}` }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold" style={{ color: C.text }}>{reply.name || 'Seller'}</p>
+                        <p className="text-[10px]" style={{ color: C.textMuted }}>{formatDateTime(reply.at)}</p>
+                      </div>
+                      <p className="text-xs mt-0.5 whitespace-pre-wrap break-words" style={{ color: '#4B5563' }}>
+                        {reply.message}
+                      </p>
+                      {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {reply.evidence.map((url, evidenceIndex) => (
+                            <a
+                              key={url}
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block w-14 h-14 rounded-lg overflow-hidden"
+                              style={{ border: `1px solid ${C.border}` }}
+                              aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
+                            >
+                              <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="rounded-xl px-3 py-2" style={{ background: C.surface, border: `1px solid ${C.border}` }}>
+              <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
+                Account link
+              </p>
+              <p className="text-xs font-bold mt-0.5" style={{ color: C.text }}>
+                {orderLinkLabel || order?.accountLinkType || 'Not recorded'}
+                {order?.linkedElsewhere
+                  ? order?.unlinkAcknowledged
+                    ? ' - seller promised to unlink before handover'
+                    : ' - no unlink promise recorded'
+                  : ''}
+              </p>
+            </div>
+            <div className="rounded-xl px-3 py-2" style={{ background: C.surface, border: `1px solid ${C.border}` }}>
+              <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
+                Checking window
+              </p>
+              <p className="text-xs font-bold mt-0.5" style={{ color: C.text }}>
+                {order?.verificationDeadline
+                  ? `Ends ${formatDateTime(order.verificationDeadline)}`
+                  : order?.verificationStartedAt
+                    ? `Started ${formatDateTime(order.verificationStartedAt)}`
+                    : 'Not started yet'}
+              </p>
+            </div>
+          </div>
+
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
-                Account credentials
+                Login shared on site
               </h3>
               {credentialsText && (
                 <button
@@ -903,7 +1114,7 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
                   className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold"
                   style={{ borderColor: C.border, color: C.blue, background: '#FFFFFF' }}
                 >
-                  <Copy size={12} /> Copy credentials
+                  <Copy size={12} /> Copy login
                 </button>
               )}
             </div>
@@ -916,10 +1127,10 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
                 lineHeight: 1.6,
               }}
             >
-              {credentialsText || 'No credentials have been submitted for this order yet.'}
+              {credentialsText || 'No on-site login details. The seller shares the login on WhatsApp.'}
             </div>
             <p className="mt-1.5 text-[11px]" style={{ color: C.textMuted }}>
-              Credentials are shown in order detail only and are never included in Sold Accounts cards or lists.
+              Shown in order detail only and never included in Sold Accounts cards or lists.
             </p>
           </div>
         </div>

@@ -1,35 +1,68 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
-import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import { useOrder } from '../../hooks/useOrders';
-import { ORDER_STATUS, BACKEND_URL } from '../../utils/constants';
+import { ORDER_STATUS } from '../../utils/constants';
 import { formatKES, formatDate } from '../../utils/formatters';
 import { canViewOrder } from '../../utils/orderAccess';
-import { releaseEscrow, submitDelivery, verifyOrderPayment, revealOrderCredentials } from '../../services/paymentService';
+import {
+  submitDelivery,
+  shareLoginDetails,
+  markBuyerLoggedIn,
+  markBuyerChangedCredentials,
+  markHandoverDone,
+  confirmHandover,
+  reportHandoverProblem,
+  replyToOrderDispute,
+  uploadDisputeEvidence,
+  verifyOrderPayment,
+} from '../../services/paymentService';
 import { subscribeToDeliveries } from '../../services/ordersService';
-import { buyerCanConfirm, buyerCanDispute, sellerCanDeliver, isPaidStatus } from '../../utils/orderMachine';
+import {
+  buyerCanChangeCredentials,
+  buyerCanConfirm,
+  buyerCanMarkLoggedIn,
+  buyerCanReportProblem,
+  canonicalStatus,
+  isPaidStatus,
+  sellerCanMarkHandoverDone,
+  sellerCanShareLogin,
+} from '../../utils/orderMachine';
 import { buyerGuide, sellerGuide } from '../../utils/orderGuide';
+import {
+  DISPUTE_REASON_OPTIONS,
+  EVIDENCE_ACCEPT,
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  MAX_DISPUTE_EVIDENCE,
+  MAX_EVIDENCE_FILE_MB,
+  accountLinkTypeLabel,
+  hasHandoverDone,
+  hasReachedStage,
+  normalizeHandoverStage,
+  requiresUnlinkAcknowledgment,
+  stageActor,
+  stageIndex,
+  stageTimestampMs,
+  toMillis,
+} from '../../utils/handover';
 import OrderStatePanel from '../../components/orders/OrderStatePanel';
 import ContextHint from '../../components/common/ContextHint';
 import ChatWindow from '../../components/chat/ChatWindow';
 import OrderSupportMessages from '../../components/support/OrderSupportMessages';
 import ReviewForm from '../../components/reviews/ReviewForm';
 import {
-  Shield, CheckCircle, Mail, KeyRound, Eye, EyeOff, Copy,
-  Send, Upload, AlertTriangle, Lock, ShoppingBag, Loader, RefreshCw, Star, X, Clock,
+  Shield, CheckCircle, Check, Mail, KeyRound, Eye, EyeOff, Copy,
+  Send, Upload, AlertTriangle, Lock, ShoppingBag, Loader, RefreshCw,
+  Star, X, Clock, ImagePlus,
 } from 'lucide-react';
-import { buildBuyerContactUrl, buildSellerContactUrl, canShowDirectContact, ADMIN_WHATSAPP_URL } from '../../utils/whatsapp';
-import ConfirmDialog from '../../components/common/ConfirmDialog';
+import {
+  buildBuyerContactUrl,
+  buildSellerContactUrl,
+  canShowDirectContact,
+  ADMIN_WHATSAPP_URL,
+} from '../../utils/whatsapp';
 import toast from 'react-hot-toast';
-
-const DISPUTE_REASONS = [
-  'Wrong account details',
-  'Account already changed',
-  'Account does not match listing',
-  'Seller not responding',
-  'Other',
-];
 
 const PAYMENT_STATUS = {
   paid:     { label: 'Paid',     color: 'text-green-600' },
@@ -37,6 +70,39 @@ const PAYMENT_STATUS = {
   abandoned:{ label: 'Abandoned', color: 'text-gray-500' },
   confirming: { label: 'Confirming…', color: 'text-blue-600' },
 };
+
+const VERIFICATION_WINDOW_MS = 30 * 60 * 1000;
+
+const formatDateTime = (value) => {
+  const ms = toMillis(value);
+  if (ms == null) return '';
+  return new Intl.DateTimeFormat('en-KE', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+};
+
+const disputeReasonLabel = (value) => {
+  const key = String(value || '').trim().toLowerCase();
+  const match = DISPUTE_REASON_OPTIONS.find((option) => option.value === key);
+  return match ? match.label : String(value || '').trim() || 'Problem reported';
+};
+
+/**
+ * Local mirror of the server's 30-minute window check. Kept as a plain helper
+ * so the page can disable the report button before the backend would reject it.
+ */
+function isDisputeWindowExpired(order) {
+  const startedMs =
+    toMillis(order?.verificationStartedAt) ??
+    toMillis(order?.credentialsRevealedAt) ??
+    stageTimestampMs(order, 'handover_done');
+  if (startedMs == null) return false;
+  return Date.now() >= startedMs + VERIFICATION_WINDOW_MS;
+}
 
 function DeniedScreen() {
   return (
@@ -81,42 +147,17 @@ function NotFoundScreen() {
   );
 }
 
-const STEPS = [
-  { key: 'awaiting_seller_delivery', label: 'Awaiting Seller Delivery', index: 0 },
-  { key: 'credentials_submitted',    label: 'Account Details Submitted', index: 1 },
-  { key: 'completed',                label: 'Completed',                 index: 2 },
-];
-
-// Legacy statuses map onto the same machine positions so old orders stay valid.
-function stepIndexFor(status) {
-  if (status === 'payment_confirmed' || status === 'awaiting_seller_delivery') return 0;
-  if (status === 'in_transfer' || status === 'credentials_submitted') return 1;
-  if (status === 'completed') return 2;
-  return -1;
-}
-
-// --- 30-minute buyer verification window -----------------------------------
-// The authoritative start is written server-side on the buyer's FIRST
-// "Show Password" click (`verificationStartedAt`), and the deadline is always
-// `start + 30:00` — never `paidAt + 30`, and never restarted. Before that first
-// reveal the window has not started, so no countdown is shown.
-const VERIFICATION_WINDOW_MS = 30 * 60 * 1000;
-
-const toMillis = (value) => {
-  if (value == null) return null;
-  if (typeof value === 'number') return value;
-  if (typeof value.toMillis === 'function') return value.toMillis();
-  if (typeof value.toDate === 'function') return value.toDate().getTime();
-  const parsed = new Date(value).getTime();
-  return Number.isFinite(parsed) ? parsed : null;
-};
-
-function VerificationCountdown({ order, paused = false }) {
+/**
+ * 30-minute buyer inspection window. It starts ONLY when the seller taps
+ * "Handover done" (backend writes verificationStartedAt / verificationDeadline)
+ * and is never restarted or extended. Legacy orders keep their original
+ * credentialsRevealedAt boundaries.
+ */
+function VerificationCountdown({ order, paused = false, audience = 'buyer' }) {
   // eslint-disable-next-line react-hooks/purity -- initial clock value; refined on mount
   const [nowMs, setNowMs] = useState(Date.now());
   // Isolated 1-second tick so only this box re-renders, never the page/chat.
-  // Paused while the buyer opens the confirm dialog or the dispute form, so the
-  // display freezes instead of implying time is running out while they act.
+  // Paused while the buyer opens the confirm dialog or the report form.
   useEffect(() => {
     if (paused) return undefined;
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
@@ -127,30 +168,14 @@ function VerificationCountdown({ order, paused = false }) {
   const startedMs =
     toMillis(order?.verificationStartedAt) ??
     toMillis(order?.credentialsRevealedAt) ??
-    (storedDeadlineMs != null ? storedDeadlineMs - VERIFICATION_WINDOW_MS : null);
+    stageTimestampMs(order, 'handover_done');
   const deadlineMs =
     storedDeadlineMs != null && startedMs != null
       ? Math.max(storedDeadlineMs, startedMs + VERIFICATION_WINDOW_MS)
       : storedDeadlineMs ?? (startedMs != null ? startedMs + VERIFICATION_WINDOW_MS : null);
 
-  // The buyer has not clicked "Show Password" yet: the clock has not started.
-  if (startedMs == null || deadlineMs == null) {
-    return (
-      <div className="rounded-xl p-4 border border-[#FFF100]/40 bg-[#FFF100]/5 w-full">
-        <div className="flex items-start gap-2">
-          <Clock size={16} className="shrink-0 mt-0.5 text-[#8A7D00]" />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-konami-text">
-              Your 30-minute verification window starts when you reveal the password
-            </p>
-            <p className="text-xs text-konami-text-muted mt-1">
-              Reveal the account password to start the timer. Payment stays in escrow until then.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  // No seller "Handover done" tap yet: the clock has not started.
+  if (startedMs == null || deadlineMs == null) return null;
 
   const remainingMs = Math.max(0, deadlineMs - nowMs);
   const expired = remainingMs === 0;
@@ -159,11 +184,8 @@ function VerificationCountdown({ order, paused = false }) {
   const countdown = `${String(Math.floor(totalSeconds / 60)).padStart(2, '0')}:${String(
     totalSeconds % 60
   ).padStart(2, '0')}`;
-  const released =
-    order?.status === 'completed' ||
-    String(order?.escrowStatus || '').toLowerCase() === 'released';
-
   const urgentStyles = expired || urgent;
+  const isSellerView = audience === 'seller';
 
   return (
     <div
@@ -178,20 +200,31 @@ function VerificationCountdown({ order, paused = false }) {
         />
         <div className="flex-1 min-w-0">
           {expired ? (
-            <p className="font-heading text-lg font-extrabold uppercase tracking-wide text-konami-red">
-              Time expired — {released ? 'payment released' : 'payment will be released to the seller'}
+            <p className="font-heading text-sm font-extrabold uppercase tracking-wide text-konami-red">
+              {isSellerView
+                ? 'Check window ended — completing the order and queuing your payout'
+                : 'Check window ended — payment is being released to the seller'}
             </p>
           ) : (
-            <p
-              className={`font-heading text-2xl font-extrabold tabular-nums tracking-wide ${
-                urgent ? 'text-konami-red' : 'text-konami-text'
-              }`}
-            >
-              {countdown}
-            </p>
+            <>
+              <p
+                className={`font-heading text-2xl font-extrabold tabular-nums tracking-wide ${
+                  urgent ? 'text-konami-red' : 'text-konami-text'
+                }`}
+              >
+                {countdown}
+              </p>
+              <p className="text-xs text-konami-text-dim mt-1">
+                {isSellerView
+                  ? 'The buyer has this long to check the account and confirm or report a problem.'
+                  : 'Check the account now. Confirm, all good, or report a problem before this timer ends.'}
+              </p>
+            </>
           )}
           <p className={`text-xs mt-1 ${urgentStyles ? 'text-konami-red' : 'text-konami-text-dim'}`}>
-            Payment releases automatically when this timer ends unless you raise a dispute.
+            {isSellerView
+              ? 'If the buyer reports a problem the window stops and eHub support reviews the case.'
+              : 'Payment releases automatically when this timer ends unless you report a problem.'}
           </p>
         </div>
       </div>
@@ -199,23 +232,12 @@ function VerificationCountdown({ order, paused = false }) {
   );
 }
 
-// Helper: check if the 30-minute verification window has expired (dispute window closed)
-function isDisputeWindowExpired(order) {
-  const startedMs =
-    toMillis(order?.verificationStartedAt) ??
-    toMillis(order?.credentialsRevealedAt);
-  if (startedMs == null) return false; // Window never started
-  const deadlineMs = startedMs + VERIFICATION_WINDOW_MS;
-  return Date.now() >= deadlineMs;
-}
-
-function CredentialsList({ deliveries, isSeller, orderId, revealed = null, onReveal }) {
-  const [reveal, setReveal] = useState(Boolean(revealed));
-  const [confirmReveal, setConfirmReveal] = useState(false);
-  const [revealError, setRevealError] = useState('');
-
-  const [revealPending, setRevealPending] = useState(false);
-
+/**
+ * Optional on-site login details shared by the seller. Read-only for the buyer;
+ * revealing the password here never starts or restarts the 30-minute window.
+ */
+function CredentialsList({ deliveries }) {
+  const [reveal, setReveal] = useState(false);
   const latest = deliveries && deliveries.length > 0 ? deliveries[0] : null;
 
   const copyValue = async (value, label) => {
@@ -227,26 +249,6 @@ function CredentialsList({ deliveries, isSeller, orderId, revealed = null, onRev
     }
   };
 
-  const handleReveal = async () => {
-    setRevealPending(true);
-    setRevealError('');
-    try {
-      // The server records the 30-minute window on the order document, which
-      // streams back here in real time — nothing to keep in local state.
-      await onReveal(orderId);
-      setReveal(true);
-    } catch (err) {
-      setRevealError(
-        err?.response?.data?.error ||
-          err?.message ||
-          'Could not reveal account details right now. Please try again.'
-      );
-      setConfirmReveal(false);
-    } finally {
-      setRevealPending(false);
-    }
-  };
-
   if (!latest) return null;
 
   return (
@@ -255,8 +257,18 @@ function CredentialsList({ deliveries, isSeller, orderId, revealed = null, onRev
         <p className="text-xs text-konami-text-muted mb-1 flex items-center gap-1.5">
           <Mail size={13} /> Account Email
         </p>
-        <div className="px-3 py-2.5 bg-konami-light-gray border border-konami-mid-gray rounded-xl text-sm text-konami-text break-all">
-          {latest.accountEmail}
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0 px-3 py-2.5 bg-konami-light-gray border border-konami-mid-gray rounded-xl text-sm text-konami-text break-all">
+            {latest.accountEmail}
+          </div>
+          <button
+            type="button"
+            onClick={() => copyValue(latest.accountEmail, 'Email')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-konami-blue bg-white px-3 py-1.5 text-xs font-medium text-konami-blue transition-colors hover:bg-konami-blue hover:text-white"
+            aria-label="Copy account email"
+          >
+            <Copy size={14} /> Copy
+          </button>
         </div>
       </div>
 
@@ -280,49 +292,21 @@ function CredentialsList({ deliveries, isSeller, orderId, revealed = null, onRev
               </button>
             )}
             <button
-              onClick={() => {
-                if (reveal) {
-                  setReveal(false);
-                } else {
-                  setConfirmReveal(true);
-                }
-              }}
-              disabled={revealPending}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-konami-blue bg-white px-3 py-1.5 text-xs font-medium text-konami-blue transition-colors hover:bg-konami-blue hover:text-white disabled:opacity-60"
-              aria-label={reveal ? 'Hide password' : 'Show password'}
+              onClick={() => setReveal((value) => !value)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-konami-blue bg-white px-3 py-1.5 text-xs font-medium text-konami-blue transition-colors hover:bg-konami-blue hover:text-white"
+              aria-label={reveal ? 'Hide password' : 'Reveal password'}
             >
               {reveal ? <EyeOff size={14} /> : <Eye size={14} />}
-              {revealPending ? 'Loading…' : reveal ? 'Hide' : 'Show'}
+              {reveal ? 'Hide' : 'Reveal'}
             </button>
           </div>
         </div>
       </div>
 
-      {!isSeller && (
-        <p className="text-xs text-konami-text-muted mb-1 flex items-start gap-1.5">
-          <AlertTriangle size={13} className="shrink-0 mt-0.5" />
-          Change the password as soon as you log in. Login details are stored privately on this order — never in the public chat or reviews.
-        </p>
-      )}
-
-      {revealError && (
-        <p className="text-xs text-konami-red">{revealError}</p>
-      )}
-
-      <ConfirmDialog
-        open={confirmReveal}
-        title="Before revealing your password"
-        message="Once you access this account, change the account email and password to secure it under your control. After revealing, the password is only visible to you here. Keep this order page open and never share the password in the public chat."
-        confirmLabel="Continue & Show Password"
-        onConfirm={() => {
-          setConfirmReveal(false);
-          // Starts the server-side 30-minute verification window (first reveal
-          // wins) so the buyer countdown and auto-release use the same deadline.
-          handleReveal();
-        }}
-        onCancel={() => setConfirmReveal(false)}
-        variant="default"
-      />
+      <p className="text-xs text-konami-text-muted flex items-start gap-1.5">
+        <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+        Change the email and password as soon as you log in. These details are stored privately on this order — never in the public chat or reviews.
+      </p>
     </div>
   );
 }
@@ -375,27 +359,31 @@ function AdminWhatsAppButton() {
   );
 }
 
+/**
+ * Direct buyer <-> seller contact. Only rendered once payment is confirmed —
+ * never before, and never on listings or public APIs. The number comes from the
+ * snapshot the backend writes onto the order at payment time.
+ */
 function DirectContactSection({ order, isBuyer, isSeller }) {
-  const allowed = canShowDirectContact(order?.status);
+  const allowed = canShowDirectContact(canonicalStatus(order?.status));
   const isParticipant = Boolean(isBuyer || isSeller);
 
   if (!allowed || !isParticipant) return null;
 
-  // SECURITY: contact details come from the snapshot the backend writes onto
-  // the order at payment time. The public user documents no longer expose any
-  // phone number, and only this order's participants can read this document.
   const contactValue = isBuyer
     ? order.sellerWhatsapp || order.sellerPhone || ''
-    : order.phone || order.paymentPhone || '';
+    : order.buyerWhatsapp || order.buyerPhone || order.phone || order.paymentPhone || '';
 
   const href = isBuyer
     ? buildBuyerContactUrl({
         sellerWhatsapp: contactValue,
         orderId: order.id,
+        listingTitle: order.listingTitle,
       })
     : buildSellerContactUrl({
         buyerPhone: contactValue,
         orderId: order.id,
+        listingTitle: order.listingTitle,
       });
 
   // Buyer: no seller number means no section at all (never a broken button).
@@ -426,7 +414,8 @@ function DirectContactSection({ order, isBuyer, isSeller }) {
   );
 }
 
-function SellerDeliveryForm({ order }) {
+/** Optional on-site login form: "Share the login here instead of WhatsApp". */
+function SellerDeliveryForm({ order, onShared }) {
   const [accountEmail, setAccountEmail] = useState('');
   const [accountPassword, setAccountPassword] = useState('');
   const [reveal, setReveal] = useState(false);
@@ -458,15 +447,16 @@ function SellerDeliveryForm({ order }) {
     try {
       await submitDelivery(order.id, {
         accountEmail: accountEmail.trim(),
-        accountPassword: accountPassword,
+        accountPassword,
       });
-      toast.success('Account details submitted to the buyer.');
+      toast.success('Login details shared with the buyer.');
       setAccountEmail('');
       setAccountPassword('');
       setConfirmOk(false);
+      if (onShared) onShared();
     } catch (err) {
       console.error('Delivery submit error:', err);
-      setError(err?.response?.data?.error || 'Failed to submit account details');
+      setError(err?.response?.data?.error || 'Failed to share the login details');
     } finally {
       setLoading(false);
     }
@@ -482,7 +472,7 @@ function SellerDeliveryForm({ order }) {
           type="email"
           value={accountEmail}
           onChange={(e) => { setAccountEmail(e.target.value); setError(''); }}
-          placeholder="Buyer's eFootball account email"
+          placeholder="The account email the buyer will use"
           className="w-full px-3 py-2.5 bg-konami-light-gray border border-konami-mid-gray rounded-xl text-konami-text text-sm outline-none focus:border-konami-blue transition-colors"
         />
       </div>
@@ -502,8 +492,8 @@ function SellerDeliveryForm({ order }) {
           />
           <button
             type="button"
-            onClick={() => setReveal((r) => !r)}
-            aria-label={reveal ? 'Hide password' : 'Show password'}
+            onClick={() => setReveal((value) => !value)}
+            aria-label={reveal ? 'Hide password' : 'Reveal password'}
             className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-konami-text-muted hover:text-konami-text transition-colors"
           >
             {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -524,17 +514,513 @@ function SellerDeliveryForm({ order }) {
       {error && <p className="text-xs" style={{ color: '#C8102E' }}>{error}</p>}
 
       <button
+        type="button"
         onClick={handleSubmit}
         disabled={loading}
         className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2"
       >
-        {loading ? <><Send size={16} className="animate-pulse" /> Submitting...</> : <><Upload size={16} /> Submit Account Details</>}
+        {loading ? <><Send size={16} className="animate-pulse" /> Sharing...</> : <><Upload size={16} /> Share Login Details</>}
       </button>
 
       <p className="text-xs text-konami-text-muted flex items-start gap-1.5">
         <Shield size={13} className="shrink-0 mt-0.5" />
-        Credentials are delivered privately inside this order — never shared in public chat, URLs, or browser storage.
+        Optional. Most sellers share the login on WhatsApp. Details are delivered privately inside this order — never in public chat, URLs, or browser storage.
       </p>
+    </div>
+  );
+}
+
+/** Collapsible "How handover works" guide for the current party. */
+function HandoverGuide({ role }) {
+  const steps = role === 'seller'
+    ? [
+        'Share the login with the buyer on WhatsApp within 5 hours of payment.',
+        'Konami emails the verification code to your email. Read it out when the buyer asks.',
+        'Wait for the buyer to log in and change the email and password.',
+        'Tap "Handover done". The buyer then has 30 minutes to check the account. Your payout is queued when they confirm or the window ends.',
+      ]
+    : [
+        'Ask the seller for the login details on WhatsApp. The chat button appears once your payment is confirmed.',
+        'If Konami asks for a code, the seller receives it by email and sends it to you.',
+        'Log in, then change the email and password so the account is under your control.',
+        'Tell the seller when you are done. They tap "Handover done", then you have 30 minutes to confirm or report a problem.',
+      ];
+
+  return (
+    <details className="rounded-xl border border-konami-mid-gray bg-white p-4 group">
+      <summary className="cursor-pointer text-sm font-bold text-konami-blue select-none">
+        How handover works
+      </summary>
+      <ol className="mt-3 space-y-2 text-xs text-konami-text-dim list-decimal list-inside">
+        {steps.map((step) => (
+          <li key={step} className="leading-snug">{step}</li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+/**
+ * Handover stage tracker with timestamps and who tapped each stage. Buyer
+ * stages are optional and never block the seller from tapping "Handover done".
+ */
+function HandoverTracker({ order }) {
+  const currentStage = normalizeHandoverStage(order);
+  const currentIndex = stageIndex(currentStage);
+
+  return (
+    <div className="card p-5">
+      <h3 className="font-heading text-sm font-bold text-konami-text mb-4">Handover Progress</h3>
+      <div className="relative">
+        <div className="absolute left-[11px] top-2 bottom-2 w-0.5 bg-konami-mid-gray" />
+        <div className="space-y-5">
+          {HANDOVER_STAGES.map((stage, index) => {
+            const atMs = stageTimestampMs(order, stage);
+            const done = atMs != null;
+            const skipped = !done && index < currentIndex;
+            const current = !done && !skipped && index === currentIndex;
+            const actor = stageActor(order, stage);
+            const roleLabel = actor.role === 'seller' ? 'Seller' : actor.role === 'buyer' ? 'Buyer' : '';
+            const actorLabel = actor.name || roleLabel;
+            const optional = stage === 'buyer_logged_in' || stage === 'buyer_changed_credentials';
+
+            return (
+              <div key={stage} className="flex items-start gap-3 relative">
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 z-10 ${
+                    done ? 'bg-green-500' : current ? 'bg-konami-blue' : 'bg-konami-mid-gray'
+                  }`}
+                >
+                  {done ? (
+                    <Check size={13} className="text-white" strokeWidth={3} />
+                  ) : (
+                    <div className={`w-2 h-2 rounded-full ${current ? 'bg-white' : 'bg-konami-text-dim'}`} />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-sm ${
+                        done
+                          ? 'text-konami-text font-semibold'
+                          : current
+                            ? 'text-konami-blue font-semibold'
+                            : 'text-konami-text-muted'
+                      }`}
+                    >
+                      {HANDOVER_STAGE_LABELS[stage]}
+                    </span>
+                    {optional && (
+                      <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-konami-light-gray text-konami-text-muted">
+                        Optional
+                      </span>
+                    )}
+                    {skipped && (
+                      <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-konami-light-gray text-konami-text-muted">
+                        Skipped
+                      </span>
+                    )}
+                  </div>
+                  {done && (
+                    <p className="text-xs text-konami-text-muted mt-0.5">
+                      {formatDateTime(atMs)}
+                      {actorLabel ? ` — ${actorLabel}${roleLabel && actor.name ? ` (${roleLabel})` : ''}` : ''}
+                    </p>
+                  )}
+                  {current && (
+                    <p className="text-xs text-konami-blue mt-0.5">Waiting on this step</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EvidenceThumbs({ urls }) {
+  const list = Array.isArray(urls) ? urls.slice(0, MAX_DISPUTE_EVIDENCE) : [];
+  if (list.length === 0) return null;
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      {list.map((url, index) => (
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block aspect-square rounded-lg overflow-hidden border border-konami-mid-gray bg-konami-light-gray"
+          aria-label={`Open evidence screenshot ${index + 1}`}
+        >
+          <img
+            src={url}
+            alt={`Evidence screenshot ${index + 1}`}
+            loading="lazy"
+            className="w-full h-full object-cover"
+          />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/** Pick up to 3 screenshots (JPEG/PNG/WebP, 5MB each) before uploading. */
+function ScreenshotPicker({ files, onChange, disabled = false }) {
+  const [error, setError] = useState('');
+
+  const allowedTypes = EVIDENCE_ACCEPT.split(',');
+
+  const handleSelect = (event) => {
+    const selected = Array.from(event.target.files || []);
+    if (event.target) event.target.value = '';
+    if (selected.length === 0) return;
+
+    const remaining = MAX_DISPUTE_EVIDENCE - files.length;
+    if (remaining <= 0) {
+      setError(`Up to ${MAX_DISPUTE_EVIDENCE} screenshots are allowed.`);
+      return;
+    }
+    if (selected.length > remaining) {
+      setError(`You can add ${remaining} more screenshot${remaining === 1 ? '' : 's'}.`);
+      return;
+    }
+    const invalidType = selected.find((file) => !allowedTypes.includes(file.type));
+    if (invalidType) {
+      setError('Screenshots must be JPEG, PNG, or WebP images.');
+      return;
+    }
+    const tooLarge = selected.find((file) => file.size > MAX_EVIDENCE_FILE_MB * 1024 * 1024);
+    if (tooLarge) {
+      setError(`Each screenshot must be ${MAX_EVIDENCE_FILE_MB}MB or smaller.`);
+      return;
+    }
+    setError('');
+    onChange([...files, ...selected]);
+  };
+
+  const removeAt = (index) => {
+    setError('');
+    onChange(files.filter((_, i) => i !== index));
+  };
+
+  return (
+    <div className="space-y-2">
+      <label
+        className={`flex items-center justify-center gap-2 w-full rounded-xl border-2 border-dashed px-3 py-3 text-sm font-semibold transition-colors ${
+          disabled
+            ? 'border-konami-mid-gray text-konami-text-muted cursor-not-allowed'
+            : 'border-konami-mid-gray text-konami-blue cursor-pointer hover:border-konami-blue'
+        }`}
+      >
+        <ImagePlus size={16} />
+        Add screenshots ({files.length}/{MAX_DISPUTE_EVIDENCE})
+        <input
+          type="file"
+          multiple
+          accept={EVIDENCE_ACCEPT}
+          onChange={handleSelect}
+          disabled={disabled || files.length >= MAX_DISPUTE_EVIDENCE}
+          className="hidden"
+        />
+      </label>
+
+      {files.length > 0 && (
+        <ul className="space-y-2">
+          {files.map((file, index) => (
+            <li
+              key={`${file.name}-${file.size}-${index}`}
+              className="flex items-center gap-2 rounded-lg border border-konami-mid-gray bg-konami-light-gray px-3 py-2"
+            >
+              <ImagePlus size={14} className="shrink-0 text-konami-text-muted" />
+              <span className="flex-1 min-w-0 truncate text-xs text-konami-text">{file.name}</span>
+              <span className="shrink-0 text-[11px] text-konami-text-muted">
+                {(file.size / (1024 * 1024)).toFixed(1)}MB
+              </span>
+              <button
+                type="button"
+                onClick={() => removeAt(index)}
+                disabled={disabled}
+                aria-label={`Remove screenshot ${index + 1}`}
+                className="shrink-0 w-6 h-6 rounded-full text-konami-text-muted hover:text-konami-red flex items-center justify-center disabled:opacity-60"
+              >
+                <X size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p className="text-[11px] text-konami-text-muted">
+        Up to {MAX_DISPUTE_EVIDENCE} screenshots. JPEG, PNG or WebP, {MAX_EVIDENCE_FILE_MB}MB each.
+      </p>
+      {error && <p className="text-xs" style={{ color: '#C8102E' }}>{error}</p>}
+    </div>
+  );
+}
+
+function ReportProblemModal({ orderId, onClose, onSubmitted }) {
+  const [reason, setReason] = useState('');
+  const [details, setDetails] = useState('');
+  const [files, setFiles] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    if (busy) return;
+    onClose();
+  };
+
+  const handleSubmit = async () => {
+    if (!reason) {
+      setError('Select what went wrong.');
+      return;
+    }
+    if (details.trim().length < 20) {
+      setError('Please describe the issue in at least 20 characters.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const urls = files.length > 0 ? await uploadDisputeEvidence(files) : [];
+      await reportHandoverProblem(orderId, {
+        reason,
+        details: details.trim(),
+        screenshots: urls,
+      });
+      toast.success('Problem reported. eHub support will review it.');
+      if (onSubmitted) onSubmitted();
+      onClose();
+    } catch (err) {
+      console.error('Report problem error:', err);
+      const message = err?.response?.data?.error || err?.message || 'Failed to report the problem';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="report-problem-title"
+      onClick={close}
+    >
+      <div
+        className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: '#FEE2E2', color: '#C8102E' }}>
+              <AlertTriangle size={18} />
+            </span>
+            <div>
+              <h3 id="report-problem-title" className="font-heading text-lg font-bold text-konami-text">
+                Report a problem
+              </h3>
+              <p className="text-xs text-konami-text-muted">
+                Payment stays in escrow while eHub support reviews your evidence.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={close}
+            disabled={busy}
+            aria-label="Close report form"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-konami-text-muted hover:text-konami-text disabled:opacity-60"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div>
+          <label htmlFor="report-reason" className="block text-xs font-semibold text-konami-text-muted mb-1.5">
+            What went wrong?
+          </label>
+          <select
+            id="report-reason"
+            value={reason}
+            onChange={(e) => { setReason(e.target.value); setError(''); }}
+            className="w-full bg-konami-light-gray border border-konami-mid-gray rounded-xl px-3 py-2.5 text-sm text-konami-text outline-none focus:border-konami-blue transition-colors"
+          >
+            <option value="">Select a reason</option>
+            {DISPUTE_REASON_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="report-details" className="block text-xs font-semibold text-konami-text-muted mb-1.5">
+            What happened?
+          </label>
+          <textarea
+            id="report-details"
+            value={details}
+            onChange={(e) => { setDetails(e.target.value); setError(''); }}
+            rows={4}
+            maxLength={2000}
+            placeholder="Explain what you expected, what happened instead, and anything else eHub support should know."
+            className="w-full bg-konami-light-gray border border-konami-mid-gray rounded-xl px-3 py-2.5 text-sm text-konami-text outline-none focus:border-konami-blue transition-colors resize-none"
+          />
+          <p className="text-xs text-konami-text-muted mt-1">
+            {details.trim().length < 20
+              ? `${20 - details.trim().length} more character${20 - details.trim().length === 1 ? '' : 's'} needed`
+              : 'Ready to submit'}
+          </p>
+        </div>
+
+        <div>
+          <p className="block text-xs font-semibold text-konami-text-muted mb-1.5">
+            Screenshots (optional)
+          </p>
+          <ScreenshotPicker files={files} onChange={setFiles} disabled={busy} />
+        </div>
+
+        {error && <p className="text-xs" style={{ color: '#C8102E' }}>{error}</p>}
+
+        <div className="flex flex-col sm:flex-row gap-3 pt-1">
+          <button
+            type="button"
+            onClick={close}
+            disabled={busy}
+            className="flex-1 py-3 rounded-xl text-sm font-semibold border border-konami-mid-gray text-konami-text-dim hover:bg-konami-light-gray transition-colors disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={busy}
+            className="flex-1 py-3 rounded-xl text-sm font-heading font-bold uppercase tracking-wide bg-[#FFF100] text-gray-900 hover:bg-yellow-300 transition-colors disabled:opacity-60"
+          >
+            {busy ? 'Submitting...' : 'Submit Report'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DisputeDetails({ order }) {
+  return (
+    <div className="p-4 rounded-xl space-y-3" style={{ background: '#FEF2F2', border: '1px solid #FECACA' }}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle size={16} className="shrink-0 mt-0.5" style={{ color: '#B91C1C' }} />
+        <div className="flex-1 min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wide" style={{ color: '#B91C1C' }}>
+            Problem reported
+          </p>
+          <p className="text-sm font-semibold" style={{ color: '#7F1D1D' }}>
+            {disputeReasonLabel(order.disputeReason)}
+          </p>
+          {order.disputeDetails && (
+            <p className="text-xs mt-1" style={{ color: '#374151' }}>{order.disputeDetails}</p>
+          )}
+          {(order.disputedAt || order.disputeRaisedAt) && (
+            <p className="text-[11px] mt-1" style={{ color: '#6B7280' }}>
+              {formatDateTime(order.disputedAt || order.disputeRaisedAt)}
+            </p>
+          )}
+        </div>
+      </div>
+      <EvidenceThumbs urls={order.disputeEvidence} />
+      <p className="text-xs" style={{ color: '#B91C1C' }}>
+        Payment is frozen in escrow while eHub support reviews the case.
+      </p>
+    </div>
+  );
+}
+
+function DisputeReplies({ replies }) {
+  const list = Array.isArray(replies) ? replies.filter((reply) => reply && reply.message) : [];
+  if (list.length === 0) return null;
+  return (
+    <div className="space-y-3">
+      <p className="text-xs font-bold uppercase tracking-wide text-konami-text-muted">
+        Seller replies
+      </p>
+      {list.map((reply, index) => (
+        <div key={reply.id || `${index}`} className="rounded-xl border border-konami-mid-gray bg-white p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-konami-text">{reply.name || 'Seller'}</p>
+            {reply.at && <p className="text-[11px] text-konami-text-muted">{formatDateTime(reply.at)}</p>}
+          </div>
+          <p className="text-sm text-konami-text-dim whitespace-pre-wrap break-words">{reply.message}</p>
+          <EvidenceThumbs urls={reply.evidence} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SellerDisputeReplyForm({ orderId, onSent }) {
+  const [message, setMessage] = useState('');
+  const [files, setFiles] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!message.trim()) {
+      setError('Write a reply for eHub support before sending.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const urls = files.length > 0 ? await uploadDisputeEvidence(files) : [];
+      await replyToOrderDispute(orderId, { message: message.trim(), screenshots: urls });
+      toast.success('Reply sent to eHub support.');
+      setMessage('');
+      setFiles([]);
+      if (onSent) onSent();
+    } catch (err) {
+      console.error('Dispute reply error:', err);
+      const detail = err?.response?.data?.error || err?.message || 'Failed to send the reply';
+      setError(detail);
+      toast.error(detail);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <label htmlFor="dispute-reply" className="block text-xs font-semibold text-konami-text-muted mb-1.5">
+          Reply to the report
+        </label>
+        <textarea
+          id="dispute-reply"
+          value={message}
+          onChange={(e) => { setMessage(e.target.value); setError(''); }}
+          rows={4}
+          maxLength={2000}
+          placeholder="Explain your side and add any details eHub support should check."
+          className="w-full bg-konami-light-gray border border-konami-mid-gray rounded-xl px-3 py-2.5 text-sm text-konami-text outline-none focus:border-konami-blue transition-colors resize-none"
+        />
+        <p className="text-xs text-konami-text-muted mt-1">{message.length}/2000</p>
+      </div>
+
+      <ScreenshotPicker files={files} onChange={setFiles} disabled={busy} />
+
+      {error && <p className="text-xs" style={{ color: '#C8102E' }}>{error}</p>}
+
+      <button
+        type="button"
+        onClick={handleSubmit}
+        disabled={busy}
+        className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2"
+      >
+        {busy ? <><Loader size={16} className="animate-spin" /> Sending...</> : <><Send size={16} /> Send Reply</>}
+      </button>
     </div>
   );
 }
@@ -548,10 +1034,7 @@ export default function OrderDetailPage() {
   const [deliveries, setDeliveries] = useState([]);
   const [actionLoading, setActionLoading] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [showDisputeForm, setShowDisputeForm] = useState(false);
-  const [disputeType, setDisputeType] = useState('');
-  const [disputeReason, setDisputeReason] = useState('');
-  const [disputeError, setDisputeError] = useState('');
+  const [showReportProblem, setShowReportProblem] = useState(false);
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const autoVerifiedRef = useRef(false);
@@ -562,10 +1045,10 @@ export default function OrderDetailPage() {
     return unsub;
   }, [id]);
 
-  // Self-heal: ZetuPay confirms M-Pesa payments via webhook, and the order
-  // snapshot updates in real time once it fires. If the webhook is late, poll
-  // the order-status endpoint for a short while so the buyer sees the payment
-  // confirmed instead of staring at pending_payment.
+  // Self-heal: the payment provider confirms M-Pesa payments via webhook, and
+  // the order snapshot updates in real time once it fires. If the webhook is
+  // late, poll the order-status endpoint for a short while so the buyer sees the
+  // payment confirmed instead of staring at pending_payment.
   useEffect(() => {
     if (!paymentSuccess || autoVerifiedRef.current) return;
     if (!order || order.status !== 'pending_payment') return;
@@ -618,87 +1101,110 @@ export default function OrderDetailPage() {
   if (!order) return <NotFoundScreen />;
   if (!canViewOrder(order, currentUser)) return <DeniedScreen />;
 
-  // Firestore order state is the single source of truth for what this page shows.
-  // The ?payment=success URL param is only a redirect signal from the payment flow:
-  // while the backend has not yet confirmed the charge, we show a transient
-  // "Confirming your payment" state instead of claiming payment is confirmed.
+  const status = canonicalStatus(order.status);
   const isPaid = order.paymentStatus === 'paid' || isPaidStatus(order.status);
-  const isClosed = ['completed', 'disputed', 'refunded', 'cancelled', 'expired'].includes(order.status);
-  const isConfirming = paymentSuccess && !isPaid && order.status === 'pending_payment';
+  const isClosed = ['completed', 'disputed', 'refunded', 'cancelled', 'expired'].includes(status);
+  const isConfirming = paymentSuccess && !isPaid && status === 'pending_payment';
   const paymentStatusConfig = isConfirming ? PAYMENT_STATUS.confirming : PAYMENT_STATUS[order.paymentStatus];
-  const statusConfig = ORDER_STATUS[order.status] || {};
-  const currentStepIndex = stepIndexFor(order.status);
-  const isBuyer = currentUser && order.buyerId === currentUser.uid;
-  const isSeller = currentUser && order.sellerId === currentUser.uid;
-  const canConfirmReceipt = isBuyer && buyerCanConfirm(order.status);
+  const statusConfig = ORDER_STATUS[status] || {};
+  const isBuyer = Boolean(currentUser && order.buyerId === currentUser.uid);
+  const isSeller = Boolean(currentUser && order.sellerId === currentUser.uid);
+
+  const handoverDone = hasHandoverDone(order);
+  const loginShared = hasReachedStage(order, 'seller_shared_login');
+  const disputeOpen = ['open', 'under_review'].includes(order.disputeStatus);
   const disputeWindowExpired = isDisputeWindowExpired(order);
-  const canDispute = isBuyer && buyerCanDispute(order.status) && !['open', 'under_review'].includes(order.disputeStatus) && !disputeWindowExpired;
-  const canSubmitDelivery = isSeller && sellerCanDeliver(order.status);
-  const canReview = isBuyer && order.status === 'completed';
 
-  const progressSteps = [
-    { key: 'payment', label: isPaid ? 'Payment Confirmed' : 'Payment Pending', index: 0 },
-    ...STEPS.map((step) => ({ ...step, index: step.index + 1 })),
-  ];
+  const canConfirmReceipt = isBuyer && buyerCanConfirm(order.status) && handoverDone;
+  const canReportProblem =
+    isBuyer &&
+    buyerCanReportProblem(order.status) &&
+    !disputeOpen &&
+    !disputeWindowExpired;
+  const canShareLogin = isSeller && sellerCanShareLogin(order.status) && !handoverDone;
+  const canMarkDone =
+    isSeller &&
+    sellerCanMarkHandoverDone(order.status) &&
+    loginShared &&
+    !handoverDone;
+  const canBuyerLogIn =
+    isBuyer &&
+    buyerCanMarkLoggedIn(order.status) &&
+    loginShared &&
+    !handoverDone &&
+    !hasReachedStage(order, 'buyer_logged_in');
+  const canBuyerChangeCredentials =
+    isBuyer &&
+    buyerCanChangeCredentials(order.status) &&
+    loginShared &&
+    !handoverDone &&
+    !hasReachedStage(order, 'buyer_changed_credentials');
+  const canReview = isBuyer && status === 'completed';
+  const showWindow = isPaid && handoverDone && status === 'credentials_submitted';
+  const linkType = order.listingAccountLinkType || order.accountLinkType || '';
 
-  const handleConfirmReceipt = async () => {
+  const handleConfirmAllGood = async () => {
     setActionLoading(true);
     try {
-      await releaseEscrow(id);
-      // Open the review form right away. Rendering is still gated on
-      // `canReview` (order.status === 'completed'), so the modal appears the
-      // moment the live order snapshot reflects the release — no spinner, no
-      // extra click.
-      setShowReviewForm(true);
+      await confirmHandover(id);
       setShowConfirm(false);
-      toast.success('Transaction complete. Thank you!');
+      setShowReviewForm(true);
+      toast.success('Handover confirmed. Payment released to the seller.');
     } catch (err) {
-      console.error('Release error:', err);
-      toast.error(err?.response?.data?.error || 'Failed to release escrow');
+      console.error('Handover confirm error:', err);
+      toast.error(err?.response?.data?.error || 'Could not confirm the handover right now.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  const closeDispute = () => {
-    if (actionLoading) return;
-    setShowDisputeForm(false);
-    setDisputeType('');
-    setDisputeReason('');
-    setDisputeError('');
-  };
-
-  const handleDispute = async () => {
-    if (order.status === 'disputed') {
-      toast.error('A dispute is already open for this order.');
-      return;
-    }
-    if (!disputeType) {
-      setDisputeError('Select what went wrong.');
-      return;
-    }
-    if (disputeReason.trim().length < 20) {
-      setDisputeError('Please describe the issue in at least 20 characters.');
-      return;
-    }
+  const handleShareLogin = async () => {
     setActionLoading(true);
     try {
-      const token = await currentUser.getIdToken();
-      await axios.post(
-        `${BACKEND_URL}/api/escrow/dispute`,
-        { orderId: id, reason: disputeType, details: disputeReason.trim() },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      setShowDisputeForm(false);
-      setDisputeType('');
-      setDisputeReason('');
-      setDisputeError('');
-      toast.success('Dispute submitted. The admin will review within 24 hours.');
+      await shareLoginDetails(id);
+      toast.success('Login shared. The buyer has been notified.');
     } catch (err) {
-      console.error('Dispute error:', err);
-      const message = err?.response?.data?.error || 'Failed to raise dispute';
-      setDisputeError(message);
-      toast.error(message);
+      console.error('Share login error:', err);
+      toast.error(err?.response?.data?.error || 'Could not mark the login as shared.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBuyerLoggedIn = async () => {
+    setActionLoading(true);
+    try {
+      await markBuyerLoggedIn(id);
+      toast.success('Marked as logged in.');
+    } catch (err) {
+      console.error('Buyer logged in error:', err);
+      toast.error(err?.response?.data?.error || 'Could not update this step.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBuyerChangedCredentials = async () => {
+    setActionLoading(true);
+    try {
+      await markBuyerChangedCredentials(id);
+      toast.success('Marked as changed. Tell the seller so they can tap Handover done.');
+    } catch (err) {
+      console.error('Buyer changed credentials error:', err);
+      toast.error(err?.response?.data?.error || 'Could not update this step.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleHandoverDone = async () => {
+    setActionLoading(true);
+    try {
+      await markHandoverDone(id);
+      toast.success('Handover done. The buyer has 30 minutes to check the account.');
+    } catch (err) {
+      console.error('Handover done error:', err);
+      toast.error(err?.response?.data?.error || 'Could not mark the handover done.');
     } finally {
       setActionLoading(false);
     }
@@ -715,10 +1221,6 @@ export default function OrderDetailPage() {
     } finally {
       setVerifyingPayment(false);
     }
-  };
-
-  const handleReviewSuccess = () => {
-    setShowReviewForm(false);
   };
 
   return (
@@ -750,13 +1252,13 @@ export default function OrderDetailPage() {
             <div>
               <p className="font-heading font-bold text-sm uppercase">You're almost done.</p>
               <p className="text-white/80 text-xs">
-                Your payment is confirmed. The seller has been notified and will submit the account details here.
+                Your payment is confirmed. The seller has been notified and will share the login details with you.
               </p>
             </div>
           </div>
         )}
 
-        {isSeller && order.sellerOverdueFlaggedAt && order.status === 'awaiting_seller_delivery' && (
+        {isSeller && order.sellerOverdueFlaggedAt && status === 'awaiting_seller_delivery' && (
           <div
             className="mb-6 flex items-start gap-3 rounded-xl p-4"
             style={{ background: '#FEE2E2', border: '1px solid #FECACA' }}
@@ -765,10 +1267,10 @@ export default function OrderDetailPage() {
             <AlertTriangle size={20} className="shrink-0 mt-0.5" style={{ color: '#B91C1C' }} />
             <div>
               <p className="font-heading text-sm font-bold uppercase" style={{ color: '#B91C1C' }}>
-                {order.sellerSuspended ? 'Account suspended — delivery overdue' : 'Account flagged — delivery overdue'}
+                {order.sellerSuspended ? 'Account suspended — login not shared' : 'Account flagged — login not shared'}
               </p>
               <p className="text-xs mt-1" style={{ color: '#7F1D1D' }}>
-                This order is overdue. Your account has been flagged. Submit credentials immediately.
+                This order is overdue. Your account has been flagged. Share the login details now and tap "I have shared the login details".
               </p>
               <p className="text-xs mt-1" style={{ color: '#7F1D1D' }}>
                 {order.sellerWarningCount > 0 && (
@@ -805,6 +1307,17 @@ export default function OrderDetailPage() {
                 <p className="text-xs text-konami-text-muted mb-1">Amount</p>
                 <p className="font-heading text-xl font-bold text-konami-text">{formatKES(order.amount)}</p>
               </div>
+              {linkType && (
+                <div>
+                  <p className="text-xs text-konami-text-muted mb-1">Account Link</p>
+                  <p className="text-sm text-konami-text">{accountLinkTypeLabel(linkType)}</p>
+                  {requiresUnlinkAcknowledgment(linkType) && (
+                    <p className="text-[11px] text-konami-text-muted mt-1">
+                      The seller must unlink this account before handover.
+                    </p>
+                  )}
+                </div>
+              )}
               {order.paymentReference && (
                 <div>
                   <p className="text-xs text-konami-text-muted mb-1">Payment Reference</p>
@@ -831,40 +1344,16 @@ export default function OrderDetailPage() {
               </div>
             </div>
 
-            <div className="card p-5">
-              <h3 className="font-heading text-sm font-bold text-konami-text mb-4">Order Progress</h3>
-              <div className="relative">
-                <div className="absolute left-[11px] top-2 bottom-2 w-0.5 bg-konami-mid-gray" />
-                <div className="space-y-6">
-                  {progressSteps.map((step) => {
-                    const isComplete = step.key === 'payment'
-                      ? isPaid
-                      : isPaid && (currentStepIndex + 1) >= step.index;
-                    const isCurrent = step.key === 'payment'
-                      ? order.status === 'pending_payment' && !isPaid
-                      : step.key === order.status;
-                    return (
-                      <div key={step.key} className="flex items-center gap-3 relative">
-                        <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 z-10 ${
-                          isComplete ? 'bg-green-500' : isCurrent ? 'bg-konami-blue' : 'bg-konami-mid-gray'
-                        }`}>
-                          {isComplete ? (
-                            <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                            </svg>
-                          ) : (
-                            <div className={`w-2 h-2 rounded-full ${isCurrent ? 'bg-white' : 'bg-konami-text-dim'}`} />
-                          )}
-                        </div>
-                        <span className={`text-sm ${isComplete ? 'text-konami-text font-semibold' : isCurrent ? 'text-konami-blue font-semibold' : 'text-konami-text-muted'}`}>
-                          {step.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+            {isPaid ? (
+              <HandoverTracker order={order} />
+            ) : (
+              <div className="card p-5">
+                <h3 className="font-heading text-sm font-bold text-konami-text mb-3">Order Progress</h3>
+                <p className="text-sm text-konami-text-muted">
+                  Waiting for payment. Handover stages appear here once your payment is confirmed.
+                </p>
               </div>
-            </div>
+            )}
 
             <div className="card p-5">
               <p className="text-xs text-konami-text-muted mb-2">Seller</p>
@@ -888,35 +1377,38 @@ export default function OrderDetailPage() {
                   whoActs: 'eHub × ZetuPay',
                   ctaLabel: 'Check payment status',
                 } : buyerGuide(order)}>
-                  {order.status === 'credentials_submitted' && deliveries.length > 0 && (
-                    <details open className="group">
+                  <HandoverGuide role="buyer" />
+
+                  {isBuyer && deliveries.length > 0 && isPaid && status !== 'pending_payment' && (
+                    <details className="group">
                       <summary className="text-sm font-bold text-konami-blue cursor-pointer flex items-center gap-1.5 select-none">
-                        <KeyRound size={15} className="shrink-0" /> View Account Details
+                        <KeyRound size={15} className="shrink-0" /> View login details shared by the seller
                       </summary>
                       <div className="mt-3">
-                        <CredentialsList deliveries={deliveries} isSeller={false} orderId={order.id} onReveal={revealOrderCredentials} />
+                        <CredentialsList deliveries={deliveries} />
                       </div>
                     </details>
                   )}
 
-                  {order.status === 'disputed' && (order.disputeReason || order.disputeDetails) && (
-                    <div className="p-3 rounded-xl" style={{ background: '#FEE2E2', border: '1px solid #FECACA' }}>
-                      <p className="text-xs font-semibold mb-1" style={{ color: '#B91C1C' }}>
-                        {order.disputeReason || 'Your reason'}
-                      </p>
-                      {order.disputeDetails && (
-                        <p className="text-xs italic" style={{ color: '#374151' }}>"{order.disputeDetails}"</p>
-                      )}
-                      <p className="text-xs mt-1" style={{ color: '#B91C1C' }}>
-                        The admin will review this within 24 hours. Escrow is frozen until then.
-                      </p>
-                    </div>
+                  {status === 'disputed' && (order.disputeReason || order.disputeDetails) && (
+                    <>
+                      <DisputeDetails order={order} />
+                      <DisputeReplies replies={order.disputeReplies} />
+                    </>
                   )}
 
-                  {order.status === 'pending_payment' && !isConfirming && order.listingId && (
+                  {status === 'pending_payment' && !isConfirming && order.listingId && (
                     <Link to={`/listing/${order.listingId}`} className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2">
                       <ShoppingBag size={16} /> Continue to Pay
                     </Link>
+                  )}
+
+                  {showWindow && (
+                    <VerificationCountdown
+                      order={order}
+                      paused={showConfirm || showReportProblem}
+                      audience="buyer"
+                    />
                   )}
 
                   {showConfirm ? (
@@ -924,16 +1416,21 @@ export default function OrderDetailPage() {
                       <div className="flex items-start gap-2">
                         <AlertTriangle size={16} className="text-konami-red shrink-0 mt-0.5" />
                         <p className="text-sm text-konami-text-dim">
-                          Are you sure? This releases the payment to the seller and cannot be undone. Make sure you can log in to the account before confirming.
+                          Confirm only when you can log in and the account is under your control. This releases the payment to the seller and cannot be undone.
                         </p>
                       </div>
                       <div className="flex flex-col sm:flex-row gap-3">
-                        <button onClick={handleConfirmReceipt} disabled={actionLoading} className="btn-primary flex-1 text-sm py-2.5">
-                          {actionLoading ? 'Processing...' : 'Yes, Confirm Delivery'}
+                        <button
+                          onClick={handleConfirmAllGood}
+                          disabled={actionLoading}
+                          className="btn-primary flex-1 text-sm py-2.5"
+                        >
+                          {actionLoading ? 'Processing...' : 'Yes, Confirm — Release Payment'}
                         </button>
                         <button
                           onClick={() => setShowConfirm(false)}
-                          className="flex-1 text-sm py-2.5 rounded-xl font-heading font-bold uppercase tracking-wide border border-konami-mid-gray text-konami-text hover:bg-konami-light-gray transition-all duration-200 active:scale-[0.97]"
+                          disabled={actionLoading}
+                          className="flex-1 text-sm py-2.5 rounded-xl font-heading font-bold uppercase tracking-wide border border-konami-mid-gray text-konami-text hover:bg-konami-light-gray transition-all duration-200 active:scale-[0.97] disabled:opacity-60"
                         >
                           Cancel
                         </button>
@@ -941,167 +1438,84 @@ export default function OrderDetailPage() {
                     </div>
                   ) : (
                     <>
-                      {isBuyer && canConfirmReceipt && (
-                        <VerificationCountdown order={order} paused={showConfirm || showDisputeForm} />
+                      {(canBuyerLogIn || canBuyerChangeCredentials) && (
+                        <div className="flex flex-col sm:flex-row gap-3">
+                          {canBuyerLogIn && (
+                            <button
+                              onClick={handleBuyerLoggedIn}
+                              disabled={actionLoading}
+                              className="flex-1 text-sm py-3 rounded-xl font-heading font-bold uppercase tracking-wide border-2 border-konami-blue text-konami-blue hover:bg-konami-blue/10 transition-colors disabled:opacity-60"
+                            >
+                              I can log in
+                            </button>
+                          )}
+                          {canBuyerChangeCredentials && (
+                            <button
+                              onClick={handleBuyerChangedCredentials}
+                              disabled={actionLoading}
+                              className="flex-1 text-sm py-3 rounded-xl font-heading font-bold uppercase tracking-wide border-2 border-konami-blue text-konami-blue hover:bg-konami-blue/10 transition-colors disabled:opacity-60"
+                            >
+                              I changed the email and password
+                            </button>
+                          )}
+                        </div>
                       )}
 
-                       {(canConfirmReceipt || canDispute || disputeWindowExpired) && (
-                         <div className="flex flex-col gap-3">
-                           <div className={canConfirmReceipt && canDispute ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : ''}>
-                             {canConfirmReceipt && (
-                               <button onClick={() => setShowConfirm(true)} className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2">
-                                 <Shield size={16} />
-                                 Confirm Delivery
-                               </button>
-                             )}
-                             {canDispute && (
-                               <button
-                                 onClick={() => { setShowDisputeForm(true); setDisputeError(''); }}
-                                 className="w-full border-2 border-red-400 text-red-400 font-heading font-bold uppercase rounded-xl px-6 py-3 hover:bg-red-400/10 transition-colors flex items-center justify-center gap-2"
-                               >
-                                 <AlertTriangle size={16} />
-                                 Raise a Dispute
-                               </button>
-                             )}
-                             {disputeWindowExpired && !canDispute && (
-                               <div className="w-full border-2 border-gray-400 text-gray-400 font-heading font-bold uppercase rounded-xl px-6 py-3 flex items-center justify-center gap-2" style={{ background: '#F9FAFB' }}>
-                                 <AlertTriangle size={16} className="text-gray-500" />
-                                 Dispute Window Closed — Contact Admin
-                               </div>
-                             )}
-                           </div>
-                           {canDispute && order.status === 'awaiting_seller_delivery' && (
-                             <p className="text-xs text-konami-text-muted">
-                               Need help? You can raise a dispute while you wait for the seller.
-                             </p>
-                           )}
-                           {disputeWindowExpired && (
-                             <p className="text-xs text-center text-konami-red font-medium">
-                               The 30-minute dispute window has closed. Contact admin on WhatsApp if you have an urgent issue.
-                             </p>
-                           )}
-                         </div>
-                       )}
-
-                      {canReview && !showReviewForm && (
+                      {canConfirmReceipt && (
                         <button
-                          onClick={() => setShowReviewForm(true)}
-                          className="w-full inline-flex items-center justify-center gap-2 bg-[#FFF100] text-gray-900 font-heading font-bold uppercase tracking-wide rounded-xl px-6 py-3 hover:bg-yellow-300 transition-colors"
+                          onClick={() => setShowConfirm(true)}
+                          className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2"
                         >
-                          <Star size={18} className="fill-gray-900" />
-                          Leave a Review
+                          <Shield size={16} />
+                          Confirm, all good
                         </button>
                       )}
 
-                      {showDisputeForm && (
-                        <div
-                          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-                          role="dialog"
-                          aria-modal="true"
-                          aria-labelledby="dispute-modal-title"
-                          onClick={closeDispute}
+                      {canReportProblem && (
+                        <button
+                          onClick={() => setShowReportProblem(true)}
+                          className="w-full border-2 border-red-400 text-red-400 font-heading font-bold uppercase rounded-xl px-6 py-3 hover:bg-red-400/10 transition-colors flex items-center justify-center gap-2"
                         >
-                          <div
-                            className="bg-white rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-center gap-2.5">
-                                <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: '#FEE2E2', color: '#C8102E' }}>
-                                  <AlertTriangle size={18} />
-                                </span>
-                                <div>
-                                  <h3 id="dispute-modal-title" className="font-heading text-lg font-bold text-konami-text">
-                                    What went wrong?
-                                  </h3>
-                                  <p className="text-xs text-konami-text-muted">
-                                    The admin reviews every dispute within 24 hours.
-                                  </p>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={closeDispute}
-                                disabled={actionLoading}
-                                aria-label="Close dispute form"
-                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-konami-text-muted hover:text-konami-text disabled:opacity-60"
-                              >
-                                <X size={18} />
-                              </button>
-                            </div>
+                          <AlertTriangle size={16} />
+                          Report a problem
+                        </button>
+                      )}
 
-                            <div>
-                              <label htmlFor="dispute-type" className="block text-xs font-semibold text-konami-text-muted mb-1.5">
-                                Reason
-                              </label>
-                              <select
-                                id="dispute-type"
-                                value={disputeType}
-                                onChange={(e) => { setDisputeType(e.target.value); setDisputeError(''); }}
-                                className="w-full bg-konami-light-gray border border-konami-mid-gray rounded-xl px-3 py-2.5 text-sm text-konami-text outline-none focus:border-konami-blue transition-colors"
-                              >
-                                <option value="">Select a reason</option>
-                                {DISPUTE_REASONS.map((option) => (
-                                  <option key={option} value={option}>{option}</option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div>
-                              <label htmlFor="dispute-details" className="block text-xs font-semibold text-konami-text-muted mb-1.5">
-                                What happened?
-                              </label>
-                              <textarea
-                                id="dispute-details"
-                                value={disputeReason}
-                                onChange={(e) => { setDisputeReason(e.target.value); setDisputeError(''); }}
-                                rows={4}
-                                placeholder="Explain what you expected, what happened instead, and anything else the admin should know."
-                                className="w-full bg-konami-light-gray border border-konami-mid-gray rounded-xl px-3 py-2.5 text-sm text-konami-text outline-none focus:border-konami-blue transition-colors resize-none"
-                              />
-                              <p className="text-xs text-konami-text-muted mt-1">
-                                {disputeReason.trim().length < 20
-                                  ? `${20 - disputeReason.trim().length} more character${20 - disputeReason.trim().length === 1 ? '' : 's'} needed`
-                                  : 'Ready to submit'}
-                              </p>
-                            </div>
-
-                            {disputeError && <p className="text-xs" style={{ color: '#C8102E' }}>{disputeError}</p>}
-
-                            <div className="flex flex-col sm:flex-row gap-3 pt-1">
-                              <button
-                                type="button"
-                                onClick={closeDispute}
-                                disabled={actionLoading}
-                                className="flex-1 py-3 rounded-xl text-sm font-semibold border border-konami-mid-gray text-konami-text-dim hover:bg-konami-light-gray transition-colors disabled:opacity-60"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleDispute}
-                                disabled={actionLoading}
-                                className="flex-1 py-3 rounded-xl text-sm font-heading font-bold uppercase tracking-wide bg-[#FFF100] text-gray-900 hover:bg-yellow-300 transition-colors disabled:opacity-60"
-                              >
-                                {actionLoading ? 'Submitting...' : 'Submit Dispute'}
-                              </button>
-                            </div>
-                          </div>
+                      {disputeWindowExpired && !canReportProblem && status === 'credentials_submitted' && (
+                        <div className="w-full border-2 border-gray-400 text-gray-500 font-heading font-bold uppercase rounded-xl px-6 py-3 flex items-center justify-center gap-2" style={{ background: '#F9FAFB' }}>
+                          <AlertTriangle size={16} className="text-gray-500" />
+                          Check window closed — contact admin
                         </div>
+                      )}
+
+                      {status === 'awaiting_seller_delivery' && canReportProblem && (
+                        <p className="text-xs text-konami-text-muted">
+                          Waiting for the seller to share the login details? You can report a problem at any time while payment is held.
+                        </p>
                       )}
                     </>
                   )}
 
-                  {order.disputeResolution && (order.status === 'completed' || order.status === 'refunded') && (
-                    <div className="bg-white rounded-xl p-4 space-y-2 border" style={{ borderColor: order.status === 'refunded' ? '#C8102E' : '#16A34A' }}>
+                  {canReview && !showReviewForm && (
+                    <button
+                      onClick={() => setShowReviewForm(true)}
+                      className="w-full inline-flex items-center justify-center gap-2 bg-[#FFF100] text-gray-900 font-heading font-bold uppercase tracking-wide rounded-xl px-6 py-3 hover:bg-yellow-300 transition-colors"
+                    >
+                      <Star size={18} className="fill-gray-900" />
+                      Leave a Review
+                    </button>
+                  )}
+
+                  {order.disputeResolution && (status === 'completed' || status === 'refunded') && (
+                    <div className="bg-white rounded-xl p-4 space-y-2 border" style={{ borderColor: status === 'refunded' ? '#C8102E' : '#16A34A' }}>
                       <div className="flex items-center gap-2">
-                        <CheckCircle size={16} className={`${order.status === 'refunded' ? 'text-konami-red' : 'text-green-600'} shrink-0`} />
-                        <p className={`text-sm font-bold uppercase ${order.status === 'refunded' ? '' : 'text-green-600'}`} style={order.status === 'refunded' ? { color: '#C8102E' } : {}}>
-                          Dispute Resolved — {order.status === 'refunded' ? 'Refunded to You' : 'Released to Seller'}
+                        <CheckCircle size={16} className={`${status === 'refunded' ? 'text-konami-red' : 'text-green-600'} shrink-0`} />
+                        <p className={`text-sm font-bold uppercase ${status === 'refunded' ? '' : 'text-green-600'}`} style={status === 'refunded' ? { color: '#C8102E' } : {}}>
+                          Dispute Resolved — {status === 'refunded' ? 'Refunded to You' : 'Released to Seller'}
                         </p>
                       </div>
                       <p className="text-xs text-konami-text-dim">
-                        {order.status === 'refunded'
+                        {status === 'refunded'
                           ? `The dispute was resolved in your favour. ${order.disputeResolvedAt || order.resolvedAt ? 'Resolved on ' + formatDate(order.disputeResolvedAt || order.resolvedAt) + '. ' : ''}Your refund is being processed back to your payment method.`
                           : `The dispute was resolved in the seller's favour${order.disputeResolvedAt || order.resolvedAt ? ' on ' + formatDate(order.disputeResolvedAt || order.resolvedAt) : ''}. The order is complete.`}
                       </p>
@@ -1113,13 +1527,34 @@ export default function OrderDetailPage() {
                 </OrderStatePanel>
               ) : (
                 <OrderStatePanel guide={sellerGuide(order)}>
-                  {canSubmitDelivery && order.status === 'awaiting_seller_delivery' && <SellerDeliveryForm order={order} />}
+                  <HandoverGuide role="seller" />
 
-                  {canSubmitDelivery && order.status === 'credentials_submitted' && (
-                    <details className="group">
-                      <summary className="text-xs font-semibold text-konami-blue cursor-pointer">
-                        <CheckCircle size={13} className="inline mr-1 text-green-500" />
-                        Submitted — view or resubmit account details
+                  {canShareLogin && !loginShared && (
+                    <button
+                      onClick={handleShareLogin}
+                      disabled={actionLoading}
+                      className="btn-primary w-full text-sm py-3 flex items-center justify-center gap-2"
+                    >
+                      <CheckCircle size={16} />
+                      I have shared the login details
+                    </button>
+                  )}
+
+                  {canMarkDone && (
+                    <button
+                      onClick={handleHandoverDone}
+                      disabled={actionLoading}
+                      className="w-full text-sm py-3 rounded-xl font-heading font-bold uppercase tracking-wide bg-[#FFF100] text-gray-900 hover:bg-yellow-300 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                    >
+                      <Check size={16} />
+                      Handover done
+                    </button>
+                  )}
+
+                  {canShareLogin && (
+                    <details className="group rounded-xl border border-konami-mid-gray bg-white p-4">
+                      <summary className="cursor-pointer text-xs font-semibold text-konami-blue select-none">
+                        Share the login here instead of WhatsApp
                       </summary>
                       <div className="mt-3">
                         <SellerDeliveryForm order={order} />
@@ -1127,27 +1562,22 @@ export default function OrderDetailPage() {
                     </details>
                   )}
 
-                  {order.status === 'disputed' && (
+                  {showWindow && (
+                    <VerificationCountdown order={order} audience="seller" />
+                  )}
+
+                  {status === 'disputed' && (
                     <>
-                      {order.disputeReason && (
-                        <div className="p-3 rounded-xl" style={{ background: '#FEE2E2', border: '1px solid #FECACA' }}>
-                          <p className="text-xs font-semibold mb-1" style={{ color: '#B91C1C' }}>Reason</p>
-                          <p className="text-xs italic" style={{ color: '#374151' }}>"{order.disputeReason}"</p>
-                        </div>
-                      )}
+                      {(order.disputeReason || order.disputeDetails) && <DisputeDetails order={order} />}
                       <ContextHint tone="amber">
-                        Keep communicating in the chat below — it is used as evidence during review.
+                        Reply below with your side and any screenshots. eHub support reviews the evidence before any payout.
                       </ContextHint>
+                      <SellerDisputeReplyForm orderId={id} />
+                      <DisputeReplies replies={order.disputeReplies} />
                     </>
                   )}
 
-                  {canSubmitDelivery && order.status === 'awaiting_seller_delivery' && (
-                    <ContextHint tone="red">
-                      Only share login details inside this order. Never post them in public chats or messages.
-                    </ContextHint>
-                  )}
-
-                  {order.status === 'completed' && (
+                  {status === 'completed' && (
                     <ContextHint>
                       No further action from you — the admin sends your payout to your registered payout phone number.
                     </ContextHint>
@@ -1166,6 +1596,13 @@ export default function OrderDetailPage() {
         </div>
       </div>
 
+      {showReportProblem && (
+        <ReportProblemModal
+          orderId={id}
+          onClose={() => setShowReportProblem(false)}
+        />
+      )}
+
       {showReviewForm && canReview && (
         <ReviewForm
           orderId={id}
@@ -1173,7 +1610,7 @@ export default function OrderDetailPage() {
           sellerDisplayName={order.sellerDisplayName || 'this seller'}
           currentUser={currentUser}
           onClose={() => setShowReviewForm(false)}
-          onSuccess={handleReviewSuccess}
+          onSuccess={() => setShowReviewForm(false)}
         />
       )}
     </div>

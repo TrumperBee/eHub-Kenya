@@ -21,20 +21,20 @@ test('seller alert link follows the documented wa.me template', () => {
   const url = buildSellerPayoutAlertUrl({ sellerName: 'Victor', orderId: 'ord_123' });
   assert.equal(
     url,
-    'https://wa.me/254713079528?text=Hello%20I%27m%20Victor%20just%20submitted%20my%20account%20details%20for%20order%20ord_123%20waiting%20for%20buyer%20confirmation%20and%20payment%20release'
+    'https://wa.me/254713079528?text=Hello%20I%27m%20Victor%20I%20have%20shared%20the%20login%20details%20for%20order%20ord_123%20waiting%20for%20buyer%20confirmation%20and%20payment%20release'
   );
 });
 
 test('gamer tags with spaces and symbols are percent-encoded', () => {
   const url = buildSellerPayoutAlertUrl({ sellerName: 'King & Queen', orderId: 'ord_9' });
-  assert.ok(url.includes('Hello%20I%27m%20King%20%26%20Queen%20just%20submitted'));
+  assert.ok(url.includes('Hello%20I%27m%20King%20%26%20Queen%20I%20have%20shared'));
   assert.ok(!url.includes('&Queen'));
   assert.ok(!url.includes(' '));
 });
 
 test('missing profile name falls back to a readable placeholder', () => {
   const url = buildSellerPayoutAlertUrl({ orderId: 'ord_1' });
-  assert.ok(url.includes('Hello%20I%27m%20a%20seller%20just%20submitted'));
+  assert.ok(url.includes('Hello%20I%27m%20a%20seller%20I%20have%20shared'));
 });
 
 test('missing order id never produces "undefined"', () => {
@@ -49,15 +49,17 @@ test('encodeWhatsAppText escapes apostrophes like the template', () => {
   assert.equal(encodeWhatsAppText(undefined), '');
 });
 
-test('direct contact is blocked until escrow is active', () => {
+test('direct contact is shown only in payment-confirmed states', () => {
   assert.equal(canShowDirectContact('awaiting_seller_delivery'), true);
+  assert.equal(canShowDirectContact('credentials_submitted'), true);
   assert.equal(canShowDirectContact('completed'), true);
   assert.equal(canShowDirectContact('disputed'), true);
+  assert.equal(canShowDirectContact('refunded'), true);
 
-  // The whole point of the guard: no off-platform deal before payment.
+  // The whole point of the guard: no contact before payment is confirmed.
   assert.equal(canShowDirectContact('pending_payment'), false);
-  assert.equal(canShowDirectContact('credentials_submitted'), false);
   assert.equal(canShowDirectContact('cancelled'), false);
+  assert.equal(canShowDirectContact('expired'), false);
   assert.equal(canShowDirectContact(undefined), false);
 });
 
@@ -84,36 +86,33 @@ test('missing or unusable numbers normalise to an empty string', () => {
   assert.equal(normalizeWhatsAppNumber('12345'), '');
 });
 
-test('buyer -> seller link follows the documented wa.me template', () => {
+test('buyer -> seller link includes the order id and listing title', () => {
   const url = buildBuyerContactUrl({
     sellerWhatsapp: '0712345678',
     orderId: 'ord_123',
+    listingTitle: 'Legendary Squad',
   });
-  const text = "Hi, I'm contacting you about my eHub Market order ord_123";
+  const text = "Hi, I'm contacting you about my eHub Market order ord_123 (Legendary Squad). Let's start the handover.";
   assert.equal(
     url,
     `https://wa.me/254712345678?text=${encodeURIComponent(text).replace(/'/g, '%27')}`
   );
-  assert.equal(
-    url,
-    'https://wa.me/254712345678?text=Hi%2C%20I%27m%20contacting%20you%20about%20my%20eHub%20Market%20order%20ord_123'
-  );
+  assert.ok(url.startsWith('https://wa.me/254712345678?text='));
+  assert.ok(decodeURIComponent(url.split('text=')[1]).includes('ord_123 (Legendary Squad)'));
 });
 
-test('seller -> buyer link follows the documented wa.me template', () => {
+test('seller -> buyer link includes the order id and listing title', () => {
   const url = buildSellerContactUrl({
     buyerPhone: '+254 712 345 678',
     orderId: 'ord_123',
+    listingTitle: 'Legendary Squad',
   });
-  const text = "Hi, I'm the seller for your eHub Market order ord_123";
+  const text = "Hi, I'm the seller for your eHub Market order ord_123 (Legendary Squad). Here are the login details for the handover.";
   assert.equal(
     url,
     `https://wa.me/254712345678?text=${encodeURIComponent(text).replace(/'/g, '%27')}`
   );
-  assert.equal(
-    url,
-    'https://wa.me/254712345678?text=Hi%2C%20I%27m%20the%20seller%20for%20your%20eHub%20Market%20order%20ord_123'
-  );
+  assert.ok(url.startsWith('https://wa.me/254712345678?text='));
 });
 
 test('links are null when the other party has no WhatsApp number', () => {

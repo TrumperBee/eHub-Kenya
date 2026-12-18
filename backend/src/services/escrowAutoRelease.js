@@ -21,13 +21,14 @@ const { sellerCompletedSalePatch } = require('./sellerSalesCount');
  *
  * ELIGIBILITY (ALL must hold):
  *   1. escrow currently HELD (money actually parked in escrow).
- *   2. canonical status == 'credentials_submitted'.
- *   3. the buyer has actually STARTED the window - `verificationStartedAt`
- *      exists (legacy orders may instead carry `credentialsRevealedAt` or a
- *      stored `verificationDeadline`; all resolve to the same start instant).
+ *   2. canonical status == 'credentials_submitted' (seller shared login).
+ *   3. the seller has tapped "Handover done" - `verificationStartedAt` exists
+ *      (legacy orders may instead carry `credentialsRevealedAt` or a stored
+ *      `verificationDeadline`; all resolve to the same start instant).
  *   4. the window has PASSED: nowMs >= verificationStartedAt + 30 minutes.
- *      The window NEVER starts at payment confirmation (`paidAt`), so an order
- *      whose password was never revealed is never auto-released.
+ *      The window NEVER starts at payment confirmation (`paidAt`) or when the
+ *      login is shared, so an order without "Handover done" is never
+ *      auto-released.
  *   5. NO open dispute: canonical status is not 'disputed' and disputeStatus is
  *      not an open/resolving value (an open/under_review dispute freezes
  *      escrow - automatic release is forbidden while a dispute is being
@@ -56,7 +57,7 @@ function escrowAutoReleaseDecision(effectiveOrder, nowMs) {
     return { eligible: false, reason: 'not_credentials_submitted' };
   }
 
-  // No first "Show Password" click yet -> the 30-minute window has not started.
+  // No "Handover done" tap yet -> the 30-minute window has not started.
   if (startedMs == null) {
     return { eligible: false, reason: 'not_started' };
   }

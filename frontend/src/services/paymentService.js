@@ -58,6 +58,80 @@ export const submitDelivery = async (orderId, { accountEmail, accountPassword })
   return data;
 };
 
+// ---------------------------------------------------------------------------
+// WhatsApp-first handover stages
+// ---------------------------------------------------------------------------
+
+const postEscrow = async (path, body) => {
+  const idToken = await auth.currentUser.getIdToken();
+  const { data } = await api.post(path, body, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  return data;
+};
+
+/** Seller: "I have shared the login details" (sent over WhatsApp). */
+export const shareLoginDetails = async (orderId) =>
+  postEscrow('/api/escrow/handover/share-login', { orderId });
+
+/** Buyer optional stage: "I can log in". */
+export const markBuyerLoggedIn = async (orderId) =>
+  postEscrow('/api/escrow/handover/buyer-logged-in', { orderId });
+
+/** Buyer optional stage: "I changed the email and password". */
+export const markBuyerChangedCredentials = async (orderId) =>
+  postEscrow('/api/escrow/handover/buyer-changed-credentials', { orderId });
+
+/** Seller: "Handover done" — starts the buyer's 30-minute check window. */
+export const markHandoverDone = async (orderId) =>
+  postEscrow('/api/escrow/handover/done', { orderId });
+
+/** Buyer: "Confirm, all good" — completes the order and queues the payout. */
+export const confirmHandover = async (orderId) =>
+  postEscrow('/api/escrow/handover/confirm', { orderId });
+
+/** Buyer: "Report a problem" with reason, note and up to 3 screenshot URLs. */
+export const reportHandoverProblem = async (orderId, { reason, details, screenshots = [] }) =>
+  postEscrow('/api/escrow/dispute', {
+    orderId,
+    reason,
+    details,
+    screenshots: Array.isArray(screenshots) ? screenshots : [],
+  });
+
+/** Seller: reply on a disputed order with a message and optional screenshots. */
+export const replyToOrderDispute = async (orderId, { message, screenshots = [] }) =>
+  postEscrow('/api/escrow/dispute/reply', {
+    orderId,
+    message,
+    screenshots: Array.isArray(screenshots) ? screenshots : [],
+  });
+
+/**
+ * Upload dispute screenshots to Cloudflare R2 through the authenticated backend
+ * endpoint. Images only (JPEG/PNG/WebP), 5MB each, up to 3 files. Returns the
+ * public URLs to attach to the dispute or reply.
+ */
+export const uploadDisputeEvidence = async (files) => {
+  const list = Array.from(files || []);
+  if (list.length === 0) return [];
+  const idToken = await auth.currentUser.getIdToken();
+  const formData = new FormData();
+  list.forEach((file) => formData.append('files', file));
+  try {
+    const { data } = await api.post('/api/upload/dispute-evidence', formData, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    return Array.isArray(data?.urls) ? data.urls : [];
+  } catch (err) {
+    const message =
+      err?.response?.data?.error ||
+      err?.response?.data?.message ||
+      'Screenshot upload failed. Try again or contact admin on WhatsApp.';
+    throw new Error(message, { cause: err });
+  }
+};
+
 export const resolveOrder = async (orderId, resolution, adminNote = '') => {
   const idToken = await auth.currentUser.getIdToken();
   const { data } = await api.post(

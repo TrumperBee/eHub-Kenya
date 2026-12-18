@@ -14,6 +14,19 @@ const {
   accountMatchesSearch,
   buildSoldAccountCounts,
 } = require('./soldAccountHelpers');
+const {
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  toMillis,
+  normalizeAccountLinkType,
+  accountLinkTypeLabel,
+  requiresUnlinkAcknowledgment,
+  normalizeHandoverStage,
+  stageTimestampMs,
+  sanitizeEvidenceUrls,
+  sanitizeSellerReplies,
+  disputeReasonLabel,
+} = require('./handoverStages');
 
 /**
  * SHARED ADMIN DATA SOURCE
@@ -44,8 +57,8 @@ const ORDER_STATUSES = [
 
 const ORDER_STATUS_LABELS = {
   pending_payment: 'Pending Payment',
-  awaiting_seller_delivery: 'Awaiting Seller Delivery',
-  credentials_submitted: 'Account Details Submitted',
+  awaiting_seller_delivery: 'Awaiting Login Share',
+  credentials_submitted: 'Login Shared',
   completed: 'Completed',
   disputed: 'Disputed',
   payment_failed: 'Payment Failed',
@@ -222,9 +235,50 @@ async function loadUserDirectory(uids) {
   return { profiles, contacts };
 }
 
+/**
+ * Every handover stage with its timestamp (ISO), actor uid and role. Legacy
+ * orders get their equivalent timestamps inferred by stageTimestampMs so the
+ * admin timeline is complete even before the handoverStage field existed.
+ */
+function buildHandoverStagesView(raw = {}) {
+  const map = raw.handoverStages && typeof raw.handoverStages === 'object' ? raw.handoverStages : {};
+  const view = {};
+  HANDOVER_STAGES.forEach((stage) => {
+    const entry = map[stage] && typeof map[stage] === 'object' ? map[stage] : {};
+    const ms = toMillis(entry.at) ?? stageTimestampMs(raw, stage);
+    view[stage] = {
+      stage,
+      label: HANDOVER_STAGE_LABELS[stage] || stage,
+      at: isoDateOrNull(ms),
+      atMs: ms || 0,
+      by: typeof entry.by === 'string' ? entry.by : '',
+      role: typeof entry.role === 'string' ? entry.role : '',
+      name: typeof entry.name === 'string' ? entry.name : '',
+    };
+  });
+  return view;
+}
+
+function accountLinkFields(raw = {}, context = {}) {
+  const type = normalizeAccountLinkType(
+    raw.listingAccountLinkType ||
+      raw.accountLinkType ||
+      context.accountLinkType ||
+      ''
+  );
+  return {
+    accountLinkType: type,
+    accountLinkTypeLabel: type ? accountLinkTypeLabel(type) : '',
+    linkedElsewhere: requiresUnlinkAcknowledgment(type),
+  };
+}
+
 function decorateOrder(docId, raw = {}, context = {}) {
   const { feePercent = 0, profiles = new Map(), contacts = new Map() } = context;
   const status = canonicalOrderStatus(raw.status) || raw.status || '';
+  const handoverStage = normalizeHandoverStage({ ...raw, status });
+  const handoverStages = buildHandoverStagesView(raw);
+  const linkFields = accountLinkFields(raw, context);
   const buyerProfile = profiles.get(raw.buyerId) || {};
   const sellerProfile = profiles.get(raw.sellerId) || {};
   const buyerContact = contacts.get(raw.buyerId) || {};
@@ -320,7 +374,18 @@ function decorateOrder(docId, raw = {}, context = {}) {
     disputed: status === 'disputed',
     disputeStatus: raw.disputeStatus || '',
     disputeReason: raw.disputeReason || '',
+    disputeReasonLabel: raw.disputeReason ? disputeReasonLabel(raw.disputeReason) : '',
     disputeDetails: raw.disputeDetails || '',
+    disputeEvidence: sanitizeEvidenceUrls(raw.disputeEvidence),
+    disputeReplies: sanitizeSellerReplies(raw.disputeReplies),
+    disputedBy: raw.disputedBy || raw.disputeRaisedBy || '',
+    handoverStage,
+    handoverStageLabel: HANDOVER_STAGE_LABELS[handoverStage] || '',
+    handoverStages,
+    accountLinkType: linkFields.accountLinkType,
+    accountLinkTypeLabel: linkFields.accountLinkTypeLabel,
+    linkedElsewhere: linkFields.linkedElsewhere,
+    unlinkAcknowledged: raw.unlinkAcknowledged === true,
     sellerTier: raw.sellerTier || sellerProfile.sellerTier || '',
     credentials: raw.delivery
       ? {
@@ -340,6 +405,10 @@ function decorateOrder(docId, raw = {}, context = {}) {
     createdAt: isoDateOrNull(raw.createdAt),
     paidAt: isoDateOrNull(raw.paidAt),
     credentialsSubmittedAt: isoDateOrNull(raw.credentialsSubmittedAt),
+    sellerSharedLoginAt: isoDateOrNull(raw.sellerSharedLoginAt || raw.credentialsSubmittedAt),
+    buyerLoggedInAt: isoDateOrNull(raw.buyerLoggedInAt),
+    buyerChangedCredentialsAt: isoDateOrNull(raw.buyerChangedCredentialsAt),
+    handoverDoneAt: isoDateOrNull(raw.handoverDoneAt || stageTimestampMs(raw, 'handover_done')),
     completedAt: isoDateOrNull(raw.completedAt),
     resolvedAt: isoDateOrNull(raw.resolvedAt),
     updatedAt: isoDateOrNull(raw.updatedAt),
@@ -538,7 +607,7 @@ function photoList(value) {
 }
 
 /**
- * Sold accounts = paid orders (waiting for delivery, credentials submitted,
+ * Sold accounts = paid orders (awaiting login share, login shared/checking account,
  * buyer verifying, completed or disputed) enriched with the listing snapshot
  * stored on the order, falling back to the live listing document. A listing
  * that is marked sold without a paid order row is still returned so legacy
@@ -705,6 +774,11 @@ async function getSoldAccounts(filters = {}) {
     const stage = deriveSoldAccountStage(orderStatus, order);
     const credentialsSubmitted = isCredentialsSubmitted(orderStatus, order);
     const waitingForCredentials = stage === 'waiting_delivery' && !credentialsSubmitted;
+    const handoverStage = normalizeHandoverStage({ ...order, status: orderStatus });
+    const handoverStages = buildHandoverStagesView(order);
+    const linkFields = accountLinkFields(order, {
+      accountLinkType: listingData.accountLinkType || '',
+    });
 
     const paidMs =
       timestampMs(order.paidAt) ||
@@ -763,17 +837,34 @@ async function getSoldAccounts(filters = {}) {
       orderStatusLabel: orderStatus ? statusLabel(orderStatus) : '',
       stage,
       stageLabel: STAGE_LABELS[stage] || stageLabel(orderStatus),
+      handoverStage,
+      handoverStageLabel: HANDOVER_STAGE_LABELS[handoverStage] || '',
+      handoverStages,
+      accountLinkType: linkFields.accountLinkType,
+      accountLinkTypeLabel: linkFields.accountLinkTypeLabel,
+      linkedElsewhere: linkFields.linkedElsewhere,
+      unlinkAcknowledged:
+        order.unlinkAcknowledged === true || listingData.unlinkAcknowledged === true,
       paymentConfirmed: Boolean(orderId),
       credentialsSubmitted,
       credentialsSubmittedAt: isoDateOrNull(order.credentialsSubmittedAt),
+      sellerSharedLoginAt: isoDateOrNull(order.sellerSharedLoginAt || order.credentialsSubmittedAt),
+      buyerLoggedInAt: isoDateOrNull(order.buyerLoggedInAt),
+      buyerChangedCredentialsAt: isoDateOrNull(order.buyerChangedCredentialsAt),
+      handoverDoneAt: isoDateOrNull(order.handoverDoneAt || handoverStages.handover_done.at),
       waitingForCredentials,
       buyerVerifying: stage === 'verifying',
       verificationStartedAt: isoDateOrNull(order.verificationStartedAt),
+      verificationDeadline: isoDateOrNull(order.verificationDeadline),
       completed: stage === 'completed',
       completedAt: isoDateOrNull(order.completedAt),
       disputed: stage === 'disputed',
       disputeStatus: order.disputeStatus || '',
       disputeReason: order.disputeReason || '',
+      disputeReasonLabel: order.disputeReason ? disputeReasonLabel(order.disputeReason) : '',
+      disputeDetails: order.disputeDetails || '',
+      disputeEvidence: sanitizeEvidenceUrls(order.disputeEvidence),
+      disputeReplies: sanitizeSellerReplies(order.disputeReplies),
       paidAt: isoDateOrNull(order.paidAt),
       hoursSincePayment,
       warning,
@@ -960,7 +1051,7 @@ async function buildOverviewActivity(orders, pendingSellerUids) {
     } else if (order.status === 'credentials_submitted') {
       event = {
         type: 'credentials',
-        message: `@${order.sellerUsername || 'seller'} submitted credentials for Order #${shortId}`,
+        message: `@${order.sellerUsername || 'seller'} shared the login details for Order #${shortId}`,
         time,
         icon: 'credentials',
       };

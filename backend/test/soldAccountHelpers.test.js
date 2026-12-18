@@ -55,6 +55,14 @@ test('deriveSoldAccountStage follows the order lifecycle', () => {
     deriveSoldAccountStage('credentials_submitted', { verificationStartedAt: 123 }),
     'verifying'
   );
+  assert.equal(
+    deriveSoldAccountStage('credentials_submitted', { handoverStage: 'handover_done' }),
+    'verifying'
+  );
+  assert.equal(
+    deriveSoldAccountStage('credentials_submitted', { handoverStages: { handover_done: { at: 1 } } }),
+    'verifying'
+  );
   assert.equal(deriveSoldAccountStage('completed', {}), 'completed');
   assert.equal(deriveSoldAccountStage('disputed', {}), 'disputed');
   assert.equal(deriveSoldAccountStage('', {}), 'completed');

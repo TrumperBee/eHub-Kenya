@@ -6,13 +6,19 @@
 // the UI invents on its own.
 //
 //   pending_payment          — created, awaiting buyer payment (paymentStatus pending)
-//   awaiting_seller_delivery — paid, escrow HELD, seller must submit account details
-//   credentials_submitted    — paid, escrow HELD, seller delivered, waiting on buyer
+//   awaiting_seller_delivery — paid, escrow HELD, seller must share the login details
+//   credentials_submitted    — paid, escrow HELD, login shared, handover in progress
 //   disputed                 — paid, escrow HELD, admin review (disputeStatus open/…)
 //   completed                — paid, escrow RELEASED; terminal
 //   refunded                 — paid, escrow REFUNDED; terminal (dispute resolved)
 //   cancelled                — payment abandoned; terminal
 //   expired                  — payment not completed within 30 min; terminal
+//
+// Handover stages live on the order (`handoverStage` / `handoverStages`) and
+// are tracked separately from the canonical status: payment_confirmed ->
+// seller_shared_login -> (buyer_logged_in) -> (buyer_changed_credentials) ->
+// handover_done. Optional buyer stages never block the seller from tapping
+// "Handover done".
 //
 // TERMINAL = completed | refunded | cancelled | expired. Disputed is NOT terminal: it
 // resolves to completed or refunded. This is the single agreed definition both
@@ -36,14 +42,13 @@
 //   credentials_submitted    -> completed | refunded
 //   disputed                 -> completed | refunded
 //
-// The Buyer must ONLY confirm delivery from credentials_submitted — that is
-// exactly the point where escrowStatus is STILL 'held'. Releasing before the
-// seller submitted credentials is not a legal state.
+// The buyer can confirm the handover ONLY from credentials_submitted (escrow
+// still HELD) and only once the seller has tapped "Handover done".
 
 export const ORDER_STATES = {
   pending_payment:          { label: 'Payment Pending',            color: 'text-yellow-500' },
-  awaiting_seller_delivery: { label: 'Awaiting Seller Delivery',   color: 'text-yellow-600' },
-  credentials_submitted:    { label: 'Account Details Submitted',  color: 'text-purple-500' },
+  awaiting_seller_delivery: { label: 'Awaiting Login Share',       color: 'text-yellow-600' },
+  credentials_submitted:    { label: 'Login Shared',               color: 'text-purple-500' },
   completed:                { label: 'Completed',                  color: 'text-green-500'  },
   disputed:                 { label: 'Disputed',                   color: 'text-red-500'    },
   refunded:                 { label: 'Refunded',                   color: 'text-gray-400'   },
@@ -92,14 +97,33 @@ export const isTerminalStatus = (status) => TERMINAL_STATUSES.includes(canonical
 
 export const isClosedStatus = (status) => TERMINAL_STATUSES.includes(canonicalStatus(status));
 
-// Seller can submit account details only while escrow is still being held and
-// the seller hasn't delivered yet (or needs to resubmit — backend allows it).
+// Seller can share the login (WhatsApp tap or optional on-site form) only
+// while escrow is still held and the order is not disputed/closed.
 export const sellerCanDeliver = (status) =>
   PAID_AND_PENDING_STATUSES.includes(canonicalStatus(status));
 
-// Buyer can confirm delivery ONLY at credentials_submitted (escrow still held).
-// After release (completed) it's too late — the escrowSignals responsibility.
+export const sellerCanShareLogin = sellerCanDeliver;
+
+// Seller can tap "Handover done" once the login has been shared and before a
+// dispute/dispute window ends. Buyer optional stages never block this.
+export const sellerCanMarkHandoverDone = (status) =>
+  canonicalStatus(status) === 'credentials_submitted';
+
+// Buyer optional stages are only available after the seller shared the login.
+export const buyerCanMarkLoggedIn = (status) =>
+  canonicalStatus(status) === 'credentials_submitted';
+
+export const buyerCanChangeCredentials = buyerCanMarkLoggedIn;
+
+// Buyer can confirm the handover ONLY at credentials_submitted (escrow still held).
 export const buyerCanConfirm = (status) => canonicalStatus(status) === 'credentials_submitted';
+
+// Buyer can report a problem during any paid, non-terminal, non-disputed state
+// (backend closes it once the 30-minute window has expired).
+export const buyerCanReportProblem = (status) => {
+  const s = canonicalStatus(status);
+  return PAID_AND_PENDING_STATUSES.includes(s);
+};
 
 // Buyer can raise a dispute on any paid, non-terminal state — payment must be in
 // so there is something to actually protect.

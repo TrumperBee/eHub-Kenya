@@ -14,7 +14,12 @@ import {
   isTerminalStatus,
   isClosedStatus,
   sellerCanDeliver,
+  sellerCanShareLogin,
+  sellerCanMarkHandoverDone,
+  buyerCanMarkLoggedIn,
+  buyerCanChangeCredentials,
   buyerCanConfirm,
+  buyerCanReportProblem,
   buyerCanDispute,
   adminCanResolve,
   assertValidTransition,
@@ -22,10 +27,10 @@ import {
 } from './orderMachine.js';
 
 // ---------------------------------------------------------------------------
-// Canonical surface: exactly seven states, no legacy tokens in the UI truth.
+// Canonical surface: exactly eight states, no legacy tokens in the UI truth.
 // ---------------------------------------------------------------------------
 
-test('ORDER_STATES contains exactly the seven canonical states', () => {
+test('ORDER_STATES contains exactly the eight canonical states', () => {
   const keys = Object.keys(ORDER_STATES).sort();
   assert.deepEqual(keys, [
     'awaiting_seller_delivery',
@@ -33,6 +38,7 @@ test('ORDER_STATES contains exactly the seven canonical states', () => {
     'completed',
     'credentials_submitted',
     'disputed',
+    'expired',
     'pending_payment',
     'refunded',
   ]);
@@ -65,8 +71,8 @@ test('LEGACY_PAID_STATUSES is only a proof constant, never a UI branch', () => {
 // Sets
 // ---------------------------------------------------------------------------
 
-test('TERMINAL_STATUSES are completed|refunded|cancelled — disputed NOT terminal', () => {
-  assert.deepEqual([...TERMINAL_STATUSES].sort(), ['cancelled', 'completed', 'refunded']);
+test('TERMINAL_STATUSES are completed|refunded|cancelled|expired — disputed NOT terminal', () => {
+  assert.deepEqual([...TERMINAL_STATUSES].sort(), ['cancelled', 'completed', 'expired', 'refunded']);
   assert.ok(!TERMINAL_STATUSES.includes('disputed'));
 });
 
@@ -117,6 +123,31 @@ test('buyerCanConfirm: ONLY from credentials_submitted (escrow still HELD)', () 
   assert.ok(!buyerCanConfirm('completed'));
   assert.ok(!buyerCanConfirm('disputed'));
   assert.ok(!buyerCanConfirm('pending_payment'));
+});
+
+test('handover party gates: seller shares/marks done, buyer optional stages', () => {
+  assert.ok(sellerCanShareLogin('awaiting_seller_delivery'));
+  assert.ok(sellerCanShareLogin('credentials_submitted'));
+  assert.ok(!sellerCanShareLogin('pending_payment'));
+  assert.ok(!sellerCanShareLogin('disputed'));
+  assert.ok(sellerCanMarkHandoverDone('credentials_submitted'));
+  assert.ok(!sellerCanMarkHandoverDone('awaiting_seller_delivery'));
+  assert.ok(buyerCanMarkLoggedIn('credentials_submitted'));
+  assert.ok(!buyerCanMarkLoggedIn('awaiting_seller_delivery'));
+  assert.ok(buyerCanChangeCredentials('credentials_submitted'));
+  assert.ok(buyerCanReportProblem('awaiting_seller_delivery'));
+  assert.ok(buyerCanReportProblem('credentials_submitted'));
+  assert.ok(!buyerCanReportProblem('disputed'));
+  assert.ok(!buyerCanReportProblem('completed'));
+  assert.ok(!buyerCanReportProblem('pending_payment'));
+});
+
+test('canonical status labels use handover wording, not old credential wording', () => {
+  assert.equal(ORDER_STATES.credentials_submitted.label, 'Login Shared');
+  assert.doesNotMatch(
+    Object.values(ORDER_STATES).map((s) => s.label).join(' '),
+    /Account Details Submitted|Waiting for credentials|Show Password/i
+  );
 });
 
 test('buyerCanDispute: any paid non-terminal state (legacy + canonical)', () => {
@@ -186,7 +217,7 @@ test('legacy arcs normalise to their canonical transition', () => {
 //   Same-state writes (from===to) are ALWAYS legal (idempotent re-write), even
 //     from terminal states.
 
-test('full 7x7 arc matrix agrees exactly with the exported machine tables', () => {
+test('full 8x8 arc matrix agrees exactly with the exported machine tables', () => {
   const states = Object.keys(ORDER_STATES);
   for (const from of states) {
     for (const to of states) {

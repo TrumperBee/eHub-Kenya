@@ -8,10 +8,10 @@ function getStatusMessage(status) {
   switch (status) {
     case 'payment_confirmed':
     case 'awaiting_seller_delivery':
-      return 'Payment received. Seller: submit the eFootball account login details from the order page. Buyer: the seller will submit them here shortly.';
+      return 'Payment confirmed. Use the WhatsApp button on this order to chat with the seller. Seller: share the login, then tap "I have shared the login details".';
     case 'credentials_submitted':
     case 'in_transfer':
-      return 'Account details submitted. Buyer: verify the login, change the password, then confirm delivery.';
+      return 'Login shared. If Konami asks for a code, the seller receives it by email and sends it to you. Change the email and password, then tell the seller so they can tap "Handover done".';
     case 'completed':
       return 'This order is complete. Thank you!';
     case 'disputed':

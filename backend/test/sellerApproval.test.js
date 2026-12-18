@@ -78,7 +78,7 @@ test('invalid seller ids are rejected before any write or email', async () => {
 });
 
 test('welcome copy has the requested subject, sections and seller rules', () => {
-  assert.equal(WELCOME_SUBJECT, "🎉 You're approved as an eHub Market Seller!");
+  assert.equal(WELCOME_SUBJECT, "You're approved as an eHub Market Seller!");
   assert.equal(
     CONGRATULATIONS,
     'Your seller account has been approved. You can now list eFootball accounts on eHub Market.'
@@ -87,15 +87,30 @@ test('welcome copy has the requested subject, sections and seller rules', () => 
     'Post listing',
     'Buyer pays',
     'You receive order',
-    'Submit credentials within 5 hours',
+    'Share the login within 5 hours',
+    'Tap "Handover done"',
   ]);
-  assert.equal(SELLER_RULES.length, 4);
+  const stepsCopy = HOW_IT_WORKS_STEPS.map((step) => step.body).join(' ');
+  assert.match(stepsCopy, /WhatsApp/);
+  assert.match(stepsCopy, /verification code/);
+  assert.match(stepsCopy, /30 minutes/);
+  assert.equal(SELLER_RULES.length, 5);
   assert.match(SELLER_RULES.join(' '), /5 hours of payment confirmation/);
   assert.match(SELLER_RULES.join(' '), /3 warnings/);
   assert.match(SELLER_RULES.join(' '), /actually own and can deliver/);
+  assert.match(SELLER_RULES.join(' '), /unlink/i);
   assert.match(SELLER_RULES.join(' '), /No fake listings/);
   assert.match(FIRST_PAYOUT_COPY, /M-Pesa number registered on your account within 24 hours/);
   assert.equal(WHATSAPP_URL, 'https://wa.me/254713079528');
+  const copy = [
+    WELCOME_SUBJECT,
+    CONGRATULATIONS,
+    FIRST_PAYOUT_COPY,
+    ...SELLER_RULES,
+    ...HOW_IT_WORKS_STEPS.flatMap((s) => [s.title, s.body]),
+  ].join(' ');
+  assert.doesNotMatch(copy, /\p{Extended_Pictographic}/u);
+  assert.doesNotMatch(copy, /Submit Account Details|Show Password/i);
 });
 
 test('fee copy follows the supplied platform fee percentage instead of a hardcoded rate', () => {

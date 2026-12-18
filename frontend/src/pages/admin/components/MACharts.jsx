@@ -41,8 +41,8 @@ const TOOLTIP_PROPS = {
 
 const STATUS_META = [
   { status: 'pending_payment', label: 'Pending Payment', color: '#9CA3AF' },
-  { status: 'awaiting_seller_delivery', label: 'Awaiting Seller Delivery', color: '#F97316' },
-  { status: 'credentials_submitted', label: 'Account Details Submitted', color: '#8B5CF6' },
+  { status: 'awaiting_seller_delivery', label: 'Awaiting Login Share', color: '#F97316' },
+  { status: 'credentials_submitted', label: 'Login Shared', color: '#8B5CF6' },
   { status: 'completed', label: 'Completed', color: '#16a34a' },
   { status: 'disputed', label: 'Disputed', color: '#dc2626' },
   { status: 'payment_failed', label: 'Payment Failed', color: 'rgba(220,38,38,0.5)' },

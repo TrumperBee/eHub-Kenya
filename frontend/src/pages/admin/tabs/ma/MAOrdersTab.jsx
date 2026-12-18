@@ -34,8 +34,8 @@ const partiesOfOrder = (order) =>
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: 'pending_payment', label: 'Pending Payment' },
-  { value: 'awaiting_seller_delivery', label: 'Awaiting Seller Delivery' },
-  { value: 'credentials_submitted', label: 'Account Details Submitted' },
+  { value: 'awaiting_seller_delivery', label: 'Awaiting Login Share' },
+  { value: 'credentials_submitted', label: 'Login Shared' },
   { value: 'disputed', label: 'Disputed' },
   { value: 'completed', label: 'Completed' },
   { value: 'payment_failed', label: 'Payment Failed' },

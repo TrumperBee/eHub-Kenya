@@ -11,22 +11,31 @@ export const encodeWhatsAppText = (text) =>
   encodeURIComponent(String(text || '')).replace(/'/g, '%27');
 
 /**
- * Seller -> admin nudge after the seller submits account credentials and is
- * waiting for the buyer to verify. Includes the seller's display name and the
- * order id so the admin can act without asking which order it is.
+ * Seller -> admin nudge after the seller has shared the login details and is
+ * waiting for the buyer to finish checking the account. Includes the seller's
+ * display name and the order id so the admin can act without asking which
+ * order it is.
  */
 export const buildSellerPayoutAlertUrl = ({ sellerName, orderId } = {}) => {
   const name = String(sellerName || '').trim() || 'a seller';
   const order = String(orderId || '').trim() || 'my order';
   const text =
-    `Hello I'm ${name} just submitted my account details ` +
+    `Hello I'm ${name} I have shared the login details ` +
     `for order ${order} waiting for buyer confirmation and payment release`;
   return `${ADMIN_WHATSAPP_URL}?text=${encodeWhatsAppText(text)}`;
 };
 
-// Direct buyer <-> seller contact is only allowed once escrow is active, so a
-// deal can never be moved off-platform while the order is still unpaid.
-export const DIRECT_CONTACT_STATUSES = ['awaiting_seller_delivery', 'completed', 'disputed'];
+// Direct buyer <-> seller contact is only allowed once payment is confirmed.
+// Never on unpaid/closed orders, and never on listings or public APIs.
+export const DIRECT_CONTACT_STATUSES = [
+  'payment_confirmed',
+  'awaiting_seller_delivery',
+  'in_transfer',
+  'credentials_submitted',
+  'disputed',
+  'completed',
+  'refunded',
+];
 
 export const canShowDirectContact = (status) =>
   DIRECT_CONTACT_STATUSES.includes(String(status || ''));
@@ -53,31 +62,33 @@ export const normalizeWhatsAppNumber = (value) => {
   return number;
 };
 
-// Pre-filled openers. Kept short so WhatsApp shows them cleanly on mobile.
-const contactText = ({ role, orderId }) => {
+// Pre-filled openers with the order ID and the listing title.
+const contactText = ({ role, orderId, listingTitle }) => {
   const order = String(orderId || '').trim() || 'my order';
+  const title = String(listingTitle || '').trim();
+  const titlePart = title ? ` (${title})` : '';
   return role === 'seller'
-    ? `Hi, I'm the seller for your eHub Market order ${order}`
-    : `Hi, I'm contacting you about my eHub Market order ${order}`;
+    ? `Hi, I'm the seller for your eHub Market order ${order}${titlePart}. Here are the login details for the handover.`
+    : `Hi, I'm contacting you about my eHub Market order ${order}${titlePart}. Let's start the handover.`;
 };
 
 /**
  * Buyer -> seller. Returns null (render nothing) when the seller has not
  * published a usable WhatsApp number, per the "no broken button" rule.
  */
-export const buildBuyerContactUrl = ({ sellerWhatsapp, orderId } = {}) => {
+export const buildBuyerContactUrl = ({ sellerWhatsapp, orderId, listingTitle } = {}) => {
   const number = normalizeWhatsAppNumber(sellerWhatsapp);
   if (!number) return null;
   return `https://wa.me/${number}?text=${encodeWhatsAppText(
-    contactText({ role: 'buyer', orderId })
+    contactText({ role: 'buyer', orderId, listingTitle })
   )}`;
 };
 
 /** Seller -> buyer. Returns null when the buyer has no usable phone number. */
-export const buildSellerContactUrl = ({ buyerPhone, orderId } = {}) => {
+export const buildSellerContactUrl = ({ buyerPhone, orderId, listingTitle } = {}) => {
   const number = normalizeWhatsAppNumber(buyerPhone);
   if (!number) return null;
   return `https://wa.me/${number}?text=${encodeWhatsAppText(
-    contactText({ role: 'seller', orderId })
+    contactText({ role: 'seller', orderId, listingTitle })
   )}`;
 };

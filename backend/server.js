@@ -28,6 +28,7 @@ const adminMessagesRoutes = require('./src/routes/adminMessages.routes');
 const marketplaceAdminRoutes = require('./src/routes/marketplaceAdmin.routes');
 const listingsRoutes = require('./src/routes/listings.routes');
 const resendWebhookRoutes = require('./src/routes/resendWebhook.routes');
+const uploadRoutes = require('./src/routes/upload.routes');
 const errorHandler = require('./src/middleware/errorHandler');
 const { apiLimiter } = require('./src/middleware/rateLimiter');
 const { ALLOWED_ORIGINS } = require('./src/config');
@@ -96,6 +97,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/marketplace-admin', marketplaceAdminRoutes);
 // Listings (public view increment, etc.)
 app.use('/api/listings', listingsRoutes);
+// Authenticated Cloudflare R2 uploads (dispute evidence screenshots).
+app.use('/api/upload', uploadRoutes);
 
 app.use(errorHandler);
 

@@ -39,6 +39,26 @@ import {
 } from '../../services/disputeResolver';
 import { getOrderMessagesRef } from '../../services/chatService';
 import { resolveOrder } from '../../services/paymentService';
+import {
+  HANDOVER_STAGES,
+  HANDOVER_STAGE_LABELS,
+  accountLinkTypeLabel,
+  disputeReasonLabel,
+  stageTimestampMs,
+  toMillis,
+} from '../../utils/handover';
+
+function formatDisputeDateTime(value) {
+  const ms = toMillis(value);
+  if (ms == null) return '-';
+  return new Intl.DateTimeFormat('en-KE', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
 
 const DISPUTE_STATUS_LABELS = {
   open: 'Open',
@@ -351,7 +371,10 @@ export default function AdminDisputesPage({ embedded = false }) {
 
   const countLabel = (list) => (list.length > 0 ? ` (${list.length})` : '');
 
-  const reasonFor = (order) => order.disputeReason || order.disputeDetails || 'No reason provided';
+  const reasonFor = (order) => {
+    if (order.disputeReason) return disputeReasonLabel(order.disputeReason);
+    return order.disputeDetails || 'No reason provided';
+  };
 
   const content = (
     <>
@@ -543,17 +566,129 @@ export default function AdminDisputesPage({ embedded = false }) {
                 </div>
               </div>
 
+              <div>
+                <p className="text-xs font-semibold text-konami-text-muted mb-2">Handover stages</p>
+                {(() => {
+                  const stageMap =
+                    selected.handoverStages && typeof selected.handoverStages === 'object'
+                      ? selected.handoverStages
+                      : {};
+                  return (
+                    <div className="p-3 bg-konami-light-gray rounded-xl space-y-1.5">
+                      {HANDOVER_STAGES.map((stage) => {
+                        const entry = stageMap[stage] && typeof stageMap[stage] === 'object' ? stageMap[stage] : {};
+                        const ms = stageTimestampMs(selected, stage);
+                        const roleLabel = entry.role === 'seller' ? 'Seller' : entry.role === 'buyer' ? 'Buyer' : '';
+                        const actor = entry.name && roleLabel ? `${entry.name} (${roleLabel})` : entry.name || roleLabel;
+                        const optional = stage === 'buyer_logged_in' || stage === 'buyer_changed_credentials';
+                        return (
+                          <p key={stage} className="text-xs text-konami-text-dim flex flex-wrap items-center gap-x-1.5">
+                            <span
+                              className={`inline-block w-2 h-2 rounded-full shrink-0 ${ms != null ? 'bg-konami-blue' : 'bg-gray-300'}`}
+                              aria-hidden="true"
+                            />
+                            <span className={ms != null ? 'font-semibold text-konami-text' : 'text-konami-text-muted'}>
+                              {HANDOVER_STAGE_LABELS[stage]}{optional ? ' (optional)' : ''}
+                            </span>
+                            <span className="text-konami-text-muted">
+                              {ms != null ? `- ${formatDisputeDateTime(ms)}${actor ? ` - ${actor}` : ''}` : '- not reached'}
+                            </span>
+                          </p>
+                        );
+                      })}
+                      <p className="text-xs text-konami-text-dim pt-1 border-t border-konami-mid-gray">
+                        <span className="text-konami-text-muted">Account link:</span>{' '}
+                        {selected.accountLinkTypeLabel
+                          || accountLinkTypeLabel(selected.listingAccountLinkType || selected.accountLinkType)
+                          || 'Not recorded'}
+                        {selected.linkedElsewhere
+                          ? selected.unlinkAcknowledged
+                            ? ' - seller promised to unlink before handover'
+                            : ' - no unlink promise recorded'
+                          : ''}
+                      </p>
+                      {selected.verificationDeadline && (
+                        <p className="text-xs text-konami-text-dim">
+                          <span className="text-konami-text-muted">Checking window ends:</span>{' '}
+                          {formatDisputeDateTime(selected.verificationDeadline)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="p-4 rounded-xl bg-red-50 border border-konami-red/20">
                 <p className="text-xs font-semibold text-konami-red mb-1">Buyer's reason</p>
-                <p className="text-sm font-medium text-konami-text">{selected.disputeReason || 'No reason provided'}</p>
+                <p className="text-sm font-medium text-konami-text">
+                  {selected.disputeReason
+                    ? disputeReasonLabel(selected.disputeReason)
+                    : 'No reason provided'}
+                </p>
                 {selected.disputeDetails && (
-                  <p className="text-sm text-konami-text-dim mt-2 whitespace-pre-wrap">{selected.disputeDetails}</p>
+                  <p className="text-sm text-konami-text-dim mt-2 whitespace-pre-wrap break-words">{selected.disputeDetails}</p>
+                )}
+                {Array.isArray(selected.disputeEvidence) && selected.disputeEvidence.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold text-konami-text-muted mb-1.5">
+                      Buyer screenshots ({selected.disputeEvidence.length})
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {selected.disputeEvidence.map((url, index) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block w-20 h-20 rounded-lg overflow-hidden border border-gray-200 bg-white"
+                          aria-label={`Open buyer evidence screenshot ${index + 1}`}
+                        >
+                          <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
 
+              {Array.isArray(selected.disputeReplies) && selected.disputeReplies.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-konami-text-muted mb-2">
+                    Seller replies ({selected.disputeReplies.length})
+                  </p>
+                  <div className="space-y-2">
+                    {selected.disputeReplies.map((reply, index) => (
+                      <div key={reply.id || index} className="p-3 bg-konami-light-gray rounded-xl space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-konami-text">{reply.name || 'Seller'}</p>
+                          <p className="text-[11px] text-konami-text-muted">{formatDisputeDateTime(reply.at)}</p>
+                        </div>
+                        <p className="text-xs text-konami-text-dim whitespace-pre-wrap break-words">{reply.message}</p>
+                        {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {reply.evidence.map((url, evidenceIndex) => (
+                              <a
+                                key={url}
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-white"
+                                aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
+                              >
+                                <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-semibold text-konami-text-muted mb-2 flex items-center gap-1.5">
-                  <KeyRound size={12} /> Account credentials submitted
+                  <KeyRound size={12} /> Login shared on site
                 </p>
                 {credentialsLoading ? (
                   <p className="text-xs text-konami-text-muted">Loading…</p>
@@ -569,7 +704,7 @@ export default function AdminDisputesPage({ embedded = false }) {
                     </p>
                   </div>
                 ) : (
-                  <p className="text-xs text-konami-text-muted">The seller has not submitted account details.</p>
+                  <p className="text-xs text-konami-text-muted">The seller shared the login on WhatsApp instead of the on-site form.</p>
                 )}
               </div>
 
