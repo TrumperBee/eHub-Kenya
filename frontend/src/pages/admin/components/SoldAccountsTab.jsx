@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import SafeImage from '../../../components/common/SafeImage';
+import AdminMessageModal from './AdminMessageModal';
 import { formatKES } from '../../../utils/formatters';
 import { resolveImageUrl } from '../../../utils/imageUrl';
 import { encodeWhatsAppText, normalizeWhatsAppNumber } from '../../../utils/whatsapp';
@@ -300,7 +301,7 @@ function SoldAccountCard({
   account,
   now,
   onOpenPhoto,
-  onMessageBuyer,
+  onMessage,
   onOpenOrder,
 }) {
   const wait = waitStateOf(account, now);
@@ -522,9 +523,9 @@ function SoldAccountCard({
       <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onMessageBuyer(account)}
-          disabled={!account.orderId}
-          title={account.orderId ? 'Message the buyer in the order chat' : 'No linked order for this sale'}
+          onClick={() => onMessage(account, 'buyer')}
+          disabled={!account.buyerId}
+          title={account.buyerId ? 'Message the buyer as eHub Market Support' : 'No buyer account linked to this sale'}
           className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           style={{ background: C.blue }}
           onMouseEnter={(event) => { event.currentTarget.style.background = C.blueHover; }}
@@ -536,13 +537,14 @@ function SoldAccountCard({
 
         <button
           type="button"
-          disabled
-          title="Seller messaging is coming in the next phase"
-          className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold cursor-not-allowed"
-          style={{ background: '#F3F4F6', color: C.textDim, border: `1px solid ${C.border}` }}
+          onClick={() => onMessage(account, 'seller')}
+          disabled={!account.sellerId}
+          title={account.sellerId ? 'Message the seller as eHub Market Support' : 'No seller account linked to this sale'}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: '#FFFFFF', color: C.blue, border: `1.5px solid ${C.blue}` }}
         >
           <MessageCircle size={16} />
-          Message seller (next phase)
+          Message seller
         </button>
 
         <WhatsAppAction phone={account.buyerPhone} message={buyerWaMessage} label="WhatsApp buyer" />
@@ -708,94 +710,6 @@ function PhotoLightbox({ photos, index, onIndexChange, onClose }) {
       </div>
     </div>,
     document.body
-  );
-}
-
-function MessageBuyerModal({ account, messageBuyer, onClose }) {
-  const shortId = account.shortId || shortOrderIdOf(account.orderId);
-  const buyerLabel = account.buyerName || account.buyerUsername || 'there';
-  const [text, setText] = useState(
-    `Hi ${buyerLabel}, this is eHub Market support regarding your order #${shortId} for "${account.title || 'your listing'}".`
-  );
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
-
-  const handleSend = async () => {
-    const clean = text.trim();
-    if (!clean) {
-      setError('Write a message before sending.');
-      return;
-    }
-    setSending(true);
-    setError('');
-    try {
-      const payload = await messageBuyer(account.orderId, clean);
-      if (payload && payload.success === false) {
-        throw new Error(payload.error || payload.message || 'Message was not sent.');
-      }
-      toast.success('Message sent to buyer');
-      onClose();
-    } catch (err) {
-      setError(err?.response?.data?.error || err?.message || 'Could not send the message.');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  return (
-    <LightModal
-      title="Message buyer"
-      subtitle={`Order #${shortId}${account.buyerUsername ? ` - @${account.buyerUsername.replace(/^@/, '')}` : ''}`}
-      onClose={onClose}
-      footer={
-        <div className="flex flex-col-reverse sm:flex-row gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={sending}
-            className="flex-1 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50"
-            style={{ background: '#FFFFFF', color: C.text, border: `1px solid ${C.border}` }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={sending || !text.trim()}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
-            style={{ background: C.blue }}
-          >
-            {sending ? <Loader2 size={16} className="animate-spin" /> : <MessageCircle size={16} />}
-            {sending ? 'Sending...' : 'Send message'}
-          </button>
-        </div>
-      }
-    >
-      <p className="text-xs leading-relaxed" style={{ color: C.textMuted }}>
-        The message is posted to this order&apos;s chat as eHub Market Support and the buyer receives an in-app
-        notification and push alert. Never ask for passwords or payment outside the platform.
-      </p>
-      <textarea
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        rows={5}
-        maxLength={1000}
-        disabled={sending}
-        className="mt-3 w-full rounded-xl border p-3 text-sm leading-relaxed outline-none resize-y"
-        style={{ borderColor: C.border, color: C.text }}
-        placeholder="Write a message to the buyer..."
-        aria-label="Message to buyer"
-      />
-      <div className="mt-1 flex items-center justify-between gap-2 text-[11px]" style={{ color: C.textMuted }}>
-        <span>Delivered to the order chat</span>
-        <span>{text.length}/1000</span>
-      </div>
-      {error && (
-        <p className="mt-2 rounded-xl px-3 py-2 text-xs font-bold" style={{ background: C.redBg, border: `1px solid ${C.redBorder}`, color: C.red }}>
-          {error}
-        </p>
-      )}
-    </LightModal>
   );
 }
 
@@ -1014,7 +928,7 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
   );
 }
 
-export default function SoldAccountsTab({ fetchAccounts, messageBuyer, fetchOrderDetail }) {
+export default function SoldAccountsTab({ fetchAccounts, fetchOrderDetail }) {
   const [filter, setFilter] = useState('all');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -1024,7 +938,7 @@ export default function SoldAccountsTab({ fetchAccounts, messageBuyer, fetchOrde
   const [reloadTick, setReloadTick] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [lightbox, setLightbox] = useState(null);
-  const [composerAccount, setComposerAccount] = useState(null);
+  const [composer, setComposer] = useState(null);
   const [orderTarget, setOrderTarget] = useState(null);
 
   useEffect(() => {
@@ -1223,7 +1137,7 @@ export default function SoldAccountsTab({ fetchAccounts, messageBuyer, fetchOrde
                 account={account}
                 now={now}
                 onOpenPhoto={setLightbox}
-                onMessageBuyer={setComposerAccount}
+                onMessage={(account, role) => setComposer({ account, role })}
                 onOpenOrder={(orderId) => {
                   if (!orderId) return;
                   setOrderTarget({ orderId, account });
@@ -1243,11 +1157,27 @@ export default function SoldAccountsTab({ fetchAccounts, messageBuyer, fetchOrde
         />
       )}
 
-      {composerAccount && (
-        <MessageBuyerModal
-          account={composerAccount}
-          messageBuyer={messageBuyer}
-          onClose={() => setComposerAccount(null)}
+      {composer && (
+        <AdminMessageModal
+          theme="light"
+          parties={[
+            {
+              role: 'buyer',
+              uid: composer.account.buyerId,
+              name: composer.account.buyerName || composer.account.buyerUsername,
+              username: composer.account.buyerUsername,
+            },
+            {
+              role: 'seller',
+              uid: composer.account.sellerId,
+              name: composer.account.sellerName || composer.account.sellerUsername,
+              username: composer.account.sellerUsername,
+            },
+          ]}
+          initialRole={composer.role}
+          orderId={composer.account.orderId}
+          orderTitle={composer.account.title || ''}
+          onClose={() => setComposer(null)}
         />
       )}
 

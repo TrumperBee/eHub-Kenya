@@ -61,6 +61,10 @@ export const sendAdminBuyerMessage = async (orderId, message) => {
   return data;
 };
 
+// Shared admin -> buyer/seller support message. Both dashboards use the same
+// backend endpoint, so this is the Super Admin wrapper around the shared client.
+export { sendAdminMessage } from './adminMessagingService';
+
 export const getAdminOverview = async () => {
   const { data } = await axios.get(`${BACKEND_URL}/api/admin/overview`, {
     headers: await authHeaders(),

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { formatKES } from '../../../../utils/formatters';
+import AdminMessageModal from '../../components/AdminMessageModal';
 import {
   CopyButton,
   EmptyState,
@@ -10,6 +12,24 @@ import {
   T,
   elapsedLabel,
 } from '../../components/MAUI';
+
+const partiesOfOrder = (order) =>
+  [
+    {
+      role: 'buyer',
+      uid: order.buyerId,
+      name: order.buyerName || order.buyerUsername,
+      username: order.buyerUsername,
+      email: order.buyerEmail,
+    },
+    {
+      role: 'seller',
+      uid: order.sellerId,
+      name: order.sellerName || order.sellerUsername,
+      username: order.sellerUsername,
+      email: order.sellerEmail,
+    },
+  ].filter((party) => party.uid);
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All' },
@@ -44,7 +64,7 @@ function deliveryCountdown(order, now) {
   };
 }
 
-function OrderCard({ order, onClick, now }) {
+function OrderCard({ order, onClick, onMessage, now }) {
   const status = order.disputed ? 'disputed' : order.status;
   const shortId = order.shortId || String(order.id || '').slice(0, 8).toUpperCase();
   const countdown = deliveryCountdown(order, now);
@@ -112,6 +132,22 @@ function OrderCard({ order, onClick, now }) {
           {countdown.text}
         </div>
       )}
+
+      <div className="mt-3" onClick={(event) => event.stopPropagation()}>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onMessage(order);
+          }}
+          disabled={!order.buyerId && !order.sellerId}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: T.blue }}
+        >
+          <MessageCircle size={14} />
+          Message buyer or seller
+        </button>
+      </div>
     </div>
   );
 }
@@ -135,6 +171,7 @@ function OrderSkeleton() {
 export default function OrdersTab({ data, loading, error, onRefresh, currentStatus, setSelectedOrder }) {
   // eslint-disable-next-line react-hooks/purity -- a clock snapshot is the initial value
   const [now, setNow] = useState(Date.now());
+  const [messageTarget, setMessageTarget] = useState(null);
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 30000);
@@ -204,10 +241,27 @@ export default function OrdersTab({ data, loading, error, onRefresh, currentStat
           />
         ) : (
           data.map((order) => (
-            <OrderCard key={order.id} order={order} onClick={setSelectedOrder} now={now} />
+            <OrderCard
+              key={order.id}
+              order={order}
+              onClick={setSelectedOrder}
+              onMessage={setMessageTarget}
+              now={now}
+            />
           ))
         )}
       </div>
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="dark"
+          parties={partiesOfOrder(messageTarget)}
+          initialRole="buyer"
+          orderId={messageTarget.id}
+          orderTitle={messageTarget.listingTitle || ''}
+          onClose={() => setMessageTarget(null)}
+        />
+      )}
     </div>
   );
 }

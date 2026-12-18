@@ -64,6 +64,14 @@
         { "fieldPath": "suspended", "order": "ASCENDING" },
         { "fieldPath": "warnings", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "adminMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "toUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

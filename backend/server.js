@@ -24,6 +24,7 @@ const pushRoutes = require('./src/routes/push.routes');
 const feedbackRoutes = require('./src/routes/feedback.routes');
 const notificationRoutes = require('./src/routes/notification.routes');
 const adminRoutes = require('./src/routes/admin.routes');
+const adminMessagesRoutes = require('./src/routes/adminMessages.routes');
 const marketplaceAdminRoutes = require('./src/routes/marketplaceAdmin.routes');
 const listingsRoutes = require('./src/routes/listings.routes');
 const resendWebhookRoutes = require('./src/routes/resendWebhook.routes');
@@ -87,6 +88,8 @@ app.use('/api/push', pushRoutes);
 app.use('/api/feedback', feedbackRoutes);
 // Authenticated, rate-limited cross-user notifications (Admin SDK write).
 app.use('/api/notifications', notificationRoutes);
+// Shared admin support messaging (super admin OR marketplace admin token).
+app.use('/api/admin/messages', adminMessagesRoutes);
 // Admin-only order administration (payouts, dispute review).
 app.use('/api/admin', adminRoutes);
 // Marketplace Admin (partner) — separate JWT auth, not Firebase Auth.

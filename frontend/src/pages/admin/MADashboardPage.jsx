@@ -17,7 +17,6 @@ import {
   flagListing,
   getSoldAccounts,
   getMAOrderDetail,
-  sendMABuyerMessage,
 } from '../../services/marketplaceAdminService';
 import SoldAccountsTab from './components/SoldAccountsTab';
 import OverviewTab from './tabs/ma/MAOverviewTab';
@@ -345,7 +344,6 @@ export default function MADashboardPage() {
       {activeTab === 'sold-accounts' && (
         <SoldAccountsTab
           fetchAccounts={getSoldAccounts}
-          messageBuyer={sendMABuyerMessage}
           fetchOrderDetail={getMAOrderDetail}
         />
       )}

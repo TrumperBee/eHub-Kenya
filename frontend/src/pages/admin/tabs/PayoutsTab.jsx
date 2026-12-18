@@ -13,6 +13,7 @@ import {
   sellerUsernameOf,
 } from '../../../utils/payoutContact';
 import { Banknote, CheckCircle2, Copy, Info, Loader2, MessageCircle, Wallet } from 'lucide-react';
+import AdminMessageModal from '../components/AdminMessageModal';
 
 const buyerNameOf = (payout) =>
   payout.buyerDisplayName || payout.buyerName || payout.buyerUsername || '-';
@@ -58,6 +59,7 @@ const feeOf = (payout, fallbackFeePercent = 0) => {
 
 export default function PayoutsTab({ data, loading = false, onRefresh }) {
   const [payingId, setPayingId] = useState(null);
+  const [messageTarget, setMessageTarget] = useState(null);
 
   const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
   const pendingOrders = payouts
@@ -268,6 +270,15 @@ export default function PayoutsTab({ data, loading = false, onRefresh }) {
                           <MessageCircle size={13} /> Chat with Seller
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setMessageTarget(payout)}
+                        disabled={!payout.sellerId && !payout.buyerId}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold uppercase tracking-wide transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                        style={{ borderColor: '#003BFF', color: '#003BFF', background: '#FFFFFF' }}
+                      >
+                        <MessageCircle size={13} /> Message
+                      </button>
                     </div>
                   </section>
 
@@ -327,9 +338,34 @@ export default function PayoutsTab({ data, loading = false, onRefresh }) {
       )}
 
       <p className="text-[11px] text-konami-text-muted">
-        Payouts stay manual: send the “Pay seller” amount to the M-Pesa number shown, then mark it paid
+        Payouts stay manual: send the "Pay seller" amount to the M-Pesa number shown, then mark it paid
         here. The seller is emailed and notified in-app once you mark it paid.
       </p>
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="light"
+          parties={[
+            {
+              role: 'seller',
+              uid: messageTarget.sellerId,
+              name: messageTarget.sellerDisplayName || messageTarget.sellerName,
+              username: messageTarget.sellerUsername,
+              email: messageTarget.sellerEmail,
+            },
+            {
+              role: 'buyer',
+              uid: messageTarget.buyerId,
+              name: messageTarget.buyerName || messageTarget.buyerDisplayName,
+              username: messageTarget.buyerUsername,
+            },
+          ]}
+          initialRole="seller"
+          orderId={messageTarget.orderId || messageTarget.id}
+          orderTitle={messageTarget.listingTitle || ''}
+          onClose={() => setMessageTarget(null)}
+        />
+      )}
     </div>
   );
 }

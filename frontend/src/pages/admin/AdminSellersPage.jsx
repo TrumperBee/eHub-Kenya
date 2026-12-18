@@ -1,9 +1,10 @@
 import TableSkeleton from '../../components/admin/TableSkeleton';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Star } from 'lucide-react';
+import { MessageCircle, Star } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/admin/AdminLayout';
+import AdminMessageModal from './components/AdminMessageModal';
 import { getAllSellers, removeSeller } from '../../services/usersService';
 import { formatDate } from '../../utils/formatters';
 
@@ -11,6 +12,7 @@ export default function AdminSellersPage() {
   const [sellers, setSellers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [confirmRemove, setConfirmRemove] = useState(null);
+  const [messageTarget, setMessageTarget] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => {
@@ -63,7 +65,17 @@ export default function AdminSellersPage() {
                   <td className="py-3 text-sm text-konami-text">{seller.totalSales || 0}</td>
                   <td className="py-3 text-sm text-konami-text-dim">{formatDate(seller.createdAt)}</td>
                   <td className="py-3">
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMessageTarget(seller)}
+                        disabled={!seller.uid}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-lg transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ background: '#003BFF' }}
+                      >
+                        <MessageCircle size={13} />
+                        Message
+                      </button>
                       <Link to={`/hub-command-af29x/listings`} className="px-3 py-1.5 text-xs font-medium bg-konami-light-gray text-konami-text rounded-lg hover:bg-gray-200 border border-konami-mid-gray transition-colors">
                         View Listings
                       </Link>
@@ -88,6 +100,27 @@ export default function AdminSellersPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="light"
+          parties={[
+            {
+              role: 'seller',
+              uid: messageTarget.uid,
+              name:
+                messageTarget.sellerDisplayName ||
+                messageTarget.displayName ||
+                messageTarget.username ||
+                'Seller',
+              username: messageTarget.username || '',
+              email: messageTarget.email || '',
+            },
+          ]}
+          initialRole="seller"
+          onClose={() => setMessageTarget(null)}
+        />
       )}
 
       {confirmRemove && (

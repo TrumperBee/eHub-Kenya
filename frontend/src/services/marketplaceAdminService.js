@@ -255,6 +255,10 @@ export const sendMABuyerMessage = async (orderId, message) => {
   return data;
 };
 
+// Shared admin -> buyer/seller support message. The Control Centre and the
+// Super Admin Command Center post to the same endpoint with the same token.
+export { sendAdminMessage } from './adminMessagingService';
+
 export const getRecentActivity = async () => {
   const { data } = await axios.get(
     `${BACKEND_URL}/api/marketplace-admin/activity`,

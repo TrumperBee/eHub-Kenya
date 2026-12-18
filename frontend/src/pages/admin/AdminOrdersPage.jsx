@@ -4,9 +4,10 @@ import toast from 'react-hot-toast';
 import AdminLayout from '../../components/admin/AdminLayout';
 import { ORDER_STATUS } from '../../utils/constants';
 import { formatKES, formatDate } from '../../utils/formatters';
-import { ChevronDown, ChevronUp, CheckCircle, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, CheckCircle, MessageCircle, RotateCcw, X } from 'lucide-react';
 import { resolveOrder } from '../../services/paymentService';
 import { getAdminOrders } from '../../services/adminDataService';
+import AdminMessageModal from './components/AdminMessageModal';
 
 const DEFAULT_FILTERS = [{ value: 'all', label: 'All' }];
 
@@ -23,6 +24,24 @@ const buyerNameOf = (order) =>
 const sellerNameOf = (order) =>
   order.sellerName || order.sellerDisplayName || order.sellerUsername || '-';
 
+const partiesOfOrder = (order) =>
+  [
+    {
+      role: 'buyer',
+      uid: order.buyerId,
+      name: buyerNameOf(order),
+      username: order.buyerUsername,
+      email: order.buyerEmail,
+    },
+    {
+      role: 'seller',
+      uid: order.sellerId,
+      name: sellerNameOf(order),
+      username: order.sellerUsername,
+      email: order.sellerEmail,
+    },
+  ].filter((party) => party.uid);
+
 export default function AdminOrdersPage({ embedded = false }) {
   const [orders, setOrders] = useState([]);
   const [statusOptions, setStatusOptions] = useState(DEFAULT_FILTERS);
@@ -32,6 +51,7 @@ export default function AdminOrdersPage({ embedded = false }) {
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
+  const [messageTarget, setMessageTarget] = useState(null);
   const [acting, setActing] = useState(false);
   const [filter, setFilter] = useState('all');
   const [reloadTick, setReloadTick] = useState(0);
@@ -216,6 +236,17 @@ export default function AdminOrdersPage({ embedded = false }) {
                           >
                             {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setMessageTarget(order)}
+                            disabled={!order.buyerId && !order.sellerId}
+                            title="Message the buyer or seller as eHub Market Support"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-white rounded-lg transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                            style={{ background: '#003BFF' }}
+                          >
+                            <MessageCircle size={13} />
+                            Message
+                          </button>
                           {canRelease && (
                             <button
                               type="button"
@@ -324,6 +355,17 @@ export default function AdminOrdersPage({ embedded = false }) {
             </p>
           </div>
         </div>
+      )}
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="light"
+          parties={partiesOfOrder(messageTarget)}
+          initialRole="buyer"
+          orderId={messageTarget.id}
+          orderTitle={messageTarget.listingTitle || ''}
+          onClose={() => setMessageTarget(null)}
+        />
       )}
     </>
   );

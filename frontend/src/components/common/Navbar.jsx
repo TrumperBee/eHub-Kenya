@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Menu, X, Bell, LogOut, Shield, ShoppingBag, User, House, Search, HelpCircle, MessageCircle, Package, Store, Plus, BarChart3, Settings, Clipboard, Users, DoorOpen, ArrowRight, Wallet, CheckCircle, AlertTriangle, Bookmark, Flame, LayoutGrid } from 'lucide-react';
+import { Menu, X, Bell, LogOut, Shield, ShoppingBag, User, House, Search, HelpCircle, MessageCircle, Package, Store, Plus, BarChart3, Settings, Clipboard, Users, DoorOpen, ArrowRight, Wallet, CheckCircle, AlertTriangle, Bookmark, Flame, LayoutGrid, Inbox } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { ADMIN_EMAIL, ADMIN_ROUTE } from '../../utils/constants';
@@ -14,6 +14,9 @@ import FeedbackModal from './FeedbackModal';
 export default function Navbar() {
   const { currentUser, userProfile, logout } = useAuth();
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
+  const supportUnread = notifications.filter(
+    (notification) => notification.type === 'support' && !notification.read
+  ).length;
   const actionOrders = useSellerActionOrders(currentUser?.uid);
   const navigate = useNavigate();
   const location = useLocation();
@@ -111,7 +114,8 @@ export default function Navbar() {
 
   const handleNotifClick = (n) => {
     if (!n.read) markAsRead(n.id);
-    if (n.orderId) navigate(`/orders/${n.orderId}`);
+    if (n.type === 'support') navigate('/inbox');
+    else if (n.orderId) navigate(`/orders/${n.orderId}`);
     else if (n.type === 'approval') navigate('/transfer-room');
     else if (n.type === 'drop') navigate(n.link || '/friday-drops');
     setNotifOpen(false);
@@ -130,7 +134,7 @@ export default function Navbar() {
           style={!n.read ? { background: 'rgba(255,241,0,0.05)' } : {}}
         >
           <span className="text-base shrink-0 mt-0.5">
-            {n.type === 'payment' ? <Wallet size={16} /> : n.type === 'order' ? <ShoppingBag size={16} /> : n.type === 'chat' ? <MessageCircle size={16} /> : n.type === 'approval' ? <CheckCircle size={16} /> : n.type === 'drop' ? <Flame size={16} /> : <Bell size={16} />}
+            {n.type === 'payment' ? <Wallet size={16} /> : n.type === 'order' ? <ShoppingBag size={16} /> : n.type === 'chat' ? <MessageCircle size={16} /> : n.type === 'approval' ? <CheckCircle size={16} /> : n.type === 'drop' ? <Flame size={16} /> : n.type === 'support' ? <Inbox size={16} /> : <Bell size={16} />}
           </span>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-white truncate">{n.title}</p>
@@ -247,6 +251,33 @@ export default function Navbar() {
                         </button>
                       )}
                     </div>
+                    <Link
+                      to="/inbox"
+                      onClick={() => setNotifOpen(false)}
+                      className="flex items-center gap-3 px-4 py-3 border-b border-white/10 hover:bg-white/10 transition-colors"
+                    >
+                      <span
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ background: 'rgba(255,241,0,0.14)', color: '#FFF100' }}
+                      >
+                        <Inbox size={16} />
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm font-bold text-white">Messages from eHub</span>
+                        <span className="block text-[11px]" style={{ color: 'rgba(255,255,255,0.6)' }}>
+                          Support updates about your orders and account
+                        </span>
+                      </span>
+                      {supportUnread > 0 && (
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0"
+                          style={{ background: '#FFF100', color: '#111111' }}
+                        >
+                          {supportUnread > 9 ? '9+' : supportUnread}
+                        </span>
+                      )}
+                      <ArrowRight size={14} className="shrink-0" style={{ color: 'rgba(255,255,255,0.4)' }} />
+                    </Link>
                     {renderNotificationList()}
                   </div>
                 )}
@@ -278,6 +309,13 @@ export default function Navbar() {
                     <Link to="/orders" className="flex items-center gap-3 px-4 py-2.5 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors">
                       <ShoppingBag size={16} />
                       My Orders
+                    </Link>
+                    <Link to="/inbox" className="flex items-center gap-3 px-4 py-2.5 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors">
+                      <Inbox size={16} />
+                      Messages from eHub
+                      {supportUnread > 0 && (
+                        <span className="ml-auto"><Badge count={supportUnread} /></span>
+                      )}
                     </Link>
                     <Link to="/account" className="flex items-center gap-3 px-4 py-2.5 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors">
                       <User size={16} />
@@ -416,6 +454,7 @@ export default function Navbar() {
             <div className="mx-5 mt-2" style={{ borderTop: '1px solid rgba(255,255,255,0.1)' }} />
             <SectionLabel label="MY ACCOUNT" />
             <DrawerNavItem icon={<Package size={18} />} label="My Orders" href="/orders" />
+            <DrawerNavItem icon={<Inbox size={18} />} label="Messages from eHub" href="/inbox" badge={supportUnread} />
             <DrawerNavItem icon={<User size={18} />} label="My Account" href="/account" />
             <DrawerNavItem icon={<Bookmark size={18} />} label="Favourites" href="/saved" />
             <button
@@ -532,6 +571,33 @@ export default function Navbar() {
                 </button>
               </div>
             </div>
+            <Link
+              to="/inbox"
+              onClick={() => setNotifOpen(false)}
+              className="flex items-center gap-3 px-4 py-3 border-b border-white/10 hover:bg-white/10 transition-colors shrink-0"
+            >
+              <span
+                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                style={{ background: 'rgba(255,241,0,0.14)', color: '#FFF100' }}
+              >
+                <Inbox size={16} />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-bold text-white">Messages from eHub</span>
+                <span className="block text-[11px]" style={{ color: 'rgba(255,255,255,0.6)' }}>
+                  Support updates about your orders and account
+                </span>
+              </span>
+              {supportUnread > 0 && (
+                <span
+                  className="rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0"
+                  style={{ background: '#FFF100', color: '#111111' }}
+                >
+                  {supportUnread > 9 ? '9+' : supportUnread}
+                </span>
+              )}
+              <ArrowRight size={14} className="shrink-0" style={{ color: 'rgba(255,255,255,0.4)' }} />
+            </Link>
             <div className="overflow-y-auto py-1">
               {renderNotificationList()}
             </div>

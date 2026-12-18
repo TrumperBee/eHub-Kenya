@@ -38,6 +38,7 @@ import BuyerDashboardPage from './pages/buyer/BuyerDashboardPage';
 import MyOrdersPage from './pages/buyer/MyOrdersPage';
 import OrderDetailPage from './pages/buyer/OrderDetailPage';
 import AccountPage from './pages/buyer/AccountPage';
+import InboxPage from './pages/buyer/InboxPage';
 import SavedListingsPage from './pages/buyer/SavedListingsPage';
 
 import TransferRoomPage from './pages/seller/TransferRoomPage';
@@ -264,6 +265,9 @@ function AppContent() {
             } />
             <Route path="/account" element={
               <PageLayout><ProtectedRoute><AccountPage /></ProtectedRoute></PageLayout>
+            } />
+            <Route path="/inbox" element={
+              <PageLayout><ProtectedRoute><InboxPage /></ProtectedRoute></PageLayout>
             } />
             <Route path="/saved" element={
               <PageLayout><ProtectedRoute><SavedListingsPage /></ProtectedRoute></PageLayout>

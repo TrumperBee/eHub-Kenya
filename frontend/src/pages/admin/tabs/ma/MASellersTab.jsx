@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { MessageCircle } from 'lucide-react';
 import { formatKES } from '../../../../utils/formatters';
 import { getTierFromSalesCount } from '../../../../utils/sellerTier';
+import AdminMessageModal from '../../components/AdminMessageModal';
 import {
   CopyButton,
   EmptyState,
@@ -42,7 +44,7 @@ function ActionButton({ children, variant = 'outline', color, onClick }) {
   );
 }
 
-function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onView }) {
+function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onView, onMessage }) {
   const [showReason, setShowReason] = useState(false);
   const status = seller.sellerStatus || seller.status || 'pending';
   const name = seller.displayName || seller.username || 'Unknown seller';
@@ -161,6 +163,17 @@ function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onVi
           </div>
         )}
 
+        <button
+          type="button"
+          onClick={() => onMessage(seller)}
+          disabled={!seller.uid}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: T.blue }}
+        >
+          <MessageCircle size={15} />
+          Message seller
+        </button>
+
         <WhatsAppButton
           phone={phone}
           message={`Hello ${seller.displayName || name}, this is eHub Market support regarding your seller account.`}
@@ -210,6 +223,7 @@ export default function SellersTab({
   const queryTab = searchParams.get('tab');
   const activeSubTab = SUB_TABS.some((tab) => tab.id === queryTab) ? queryTab : 'pending';
   const [searchQuery, setSearchQuery] = useState('');
+  const [messageTarget, setMessageTarget] = useState(null);
 
   const counts = {
     pending: data?.pending?.length || 0,
@@ -339,10 +353,28 @@ export default function SellersTab({
               onSuspend={setSuspendSellerId}
               onReinstate={onReinstate}
               onView={setSelectedSeller}
+              onMessage={setMessageTarget}
             />
           ))
         )}
       </div>
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="dark"
+          parties={[
+            {
+              role: 'seller',
+              uid: messageTarget.uid,
+              name: messageTarget.displayName || messageTarget.username || 'Seller',
+              username: messageTarget.username || '',
+              email: messageTarget.email || '',
+            },
+          ]}
+          initialRole="seller"
+          onClose={() => setMessageTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -25,7 +25,6 @@ import {
   getAdminPayouts,
   getAdminSoldAccounts,
   getAdminOrderDetail,
-  sendAdminBuyerMessage,
 } from '../../services/adminDataService';
 import {
   BarChart3,
@@ -698,7 +697,6 @@ export default function AdminDashboardPage() {
           {tab === 'sold-accounts' && (
             <SoldAccountsTab
               fetchAccounts={getAdminSoldAccounts}
-              messageBuyer={sendAdminBuyerMessage}
               fetchOrderDetail={getAdminOrderDetail}
             />
           )}

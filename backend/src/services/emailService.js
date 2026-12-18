@@ -1117,6 +1117,67 @@ async function sendMarketplacePayoutSentEmail({
   });
 }
 
+// Admin -> buyer/seller support message sent from either dashboard's
+// "Message" modal. Always branded as eHub Market Support and idempotent per
+// stored adminMessages document, so retries can never send twice.
+async function sendAdminSupportMessageEmail({
+  messageId,
+  uid,
+  to,
+  name = '',
+  body = '',
+  orderId = null,
+  orderShortId = '',
+  recipientRole = 'buyer',
+} = {}) {
+  const recipient = to || (uid ? await getUserEmail(uid) : null);
+  if (!recipient) {
+    logger.warn(`admin-support-message email skipped (no email on user ${uid || 'unknown'})`);
+    return { status: 'skipped' };
+  }
+  if (!body) return { status: 'skipped' };
+
+  const key = `admin-support-message-${messageId || `${uid}-${Date.now()}`}`;
+  const cleanText = String(body);
+  const safeHtml = esc(cleanText).replace(/\n/g, '<br>');
+  const orderRef = orderId ? String(orderId) : '';
+  const shortRef = orderShortId || (orderRef ? orderRef.slice(0, 8).toUpperCase() : '');
+  const ctaUrl = orderRef ? `${FRONTEND_URL}/orders/${orderRef}` : `${FRONTEND_URL}/inbox`;
+  const ctaLabel = orderRef ? 'Open your order' : 'Open your Inbox';
+
+  return runWithIdempotency(key, async () => {
+    const intro = orderRef
+      ? recipientRole === 'seller'
+        ? 'eHub Market Support sent you a message about your seller account.'
+        : `eHub Market Support sent you a message about order #${shortRef}.`
+      : 'eHub Market Support sent you a message.';
+
+    return sendRaw({
+      to: recipient,
+      subject: 'Message from eHub Market Support',
+      html: renderMarketLayout({
+        title: 'You have a message from eHub Market Support',
+        bodyHtml:
+          bodyP(`Hi ${esc(name || 'there')},`) +
+          bodyP(esc(intro)) +
+          bodyBox(`<span style="white-space:pre-wrap;">${safeHtml}</span>`) +
+          bodyP(
+            `You can read this message and mark it as read in your eHub Inbox. ` +
+              `To reply, use the Reply to support WhatsApp button on the page.`
+          ),
+        cta: { url: ctaUrl, label: ctaLabel },
+        footerHtml:
+          `Reply to support on WhatsApp: <a href="${WHATSAPP_URL}" style="color:#003BFF;text-decoration:underline;">wa.me/254713079528</a> &middot; ${MARKET_FOOTER}`,
+      }),
+      text:
+        `Message from eHub Market Support\n\n${cleanText}\n\n` +
+        `${orderRef ? `Order #${shortRef}\n` : ''}` +
+        `${ctaLabel}: ${ctaUrl}\n` +
+        `Reply to support on WhatsApp: ${WHATSAPP_URL}`,
+    });
+  });
+}
+
 // Simple test email (admin-only).
 async function sendTestEmail(to) {
   if (!resend) return { status: 'not_configured' };
@@ -1143,6 +1204,7 @@ module.exports = {
   sendSellerApprovedEmail,
   sendSellerDeclinedEmail,
   sendMarketplacePayoutSentEmail,
+  sendAdminSupportMessageEmail,
   sendSellerPayoutSentEmail,
   sendSellerCredentialsSubmittedEmail,
   sendBuyerCredentialsReadyEmail,

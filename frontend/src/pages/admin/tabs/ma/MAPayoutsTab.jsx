@@ -1,4 +1,7 @@
+import { useState } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { formatKES } from '../../../../utils/formatters';
+import AdminMessageModal from '../../components/AdminMessageModal';
 import {
   CopyButton,
   EmptyState,
@@ -16,7 +19,7 @@ function payoutNet(payout) {
   return Math.max(0, Number(payout.amount || 0) - Number(payout.platformFee || payout.fee || 0));
 }
 
-function PayoutCard({ payout, onMarkPaid }) {
+function PayoutCard({ payout, onMarkPaid, onMessage }) {
   const phone = payout.mpesaPhone || payout.sellerPhone || '';
   const net = payoutNet(payout);
 
@@ -80,6 +83,16 @@ function PayoutCard({ payout, onMarkPaid }) {
         />
         <button
           type="button"
+          onClick={() => onMessage(payout)}
+          disabled={!payout.sellerId && !payout.buyerId}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: 'rgba(255,255,255,0.06)', border: `1px solid ${T.border}`, color: '#FFFFFF' }}
+        >
+          <MessageCircle size={16} />
+          Message
+        </button>
+        <button
+          type="button"
           onClick={() => onMarkPaid(payout.id)}
           className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90"
           style={{ background: T.blue }}
@@ -115,6 +128,8 @@ function PayoutSkeleton() {
 }
 
 export default function PayoutsTab({ data, loading, error, onRefresh, setMarkPaidOrder }) {
+  const [messageTarget, setMessageTarget] = useState(null);
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -159,10 +174,40 @@ export default function PayoutsTab({ data, loading, error, onRefresh, setMarkPai
           />
         ) : (
           payouts.map((payout) => (
-            <PayoutCard key={payout.id} payout={payout} onMarkPaid={setMarkPaidOrder} />
+            <PayoutCard
+              key={payout.id}
+              payout={payout}
+              onMarkPaid={setMarkPaidOrder}
+              onMessage={setMessageTarget}
+            />
           ))
         )}
       </div>
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="dark"
+          parties={[
+            {
+              role: 'seller',
+              uid: messageTarget.sellerId,
+              name: messageTarget.sellerName || messageTarget.sellerDisplayName,
+              username: messageTarget.sellerUsername,
+              email: messageTarget.sellerEmail,
+            },
+            {
+              role: 'buyer',
+              uid: messageTarget.buyerId,
+              name: messageTarget.buyerName || messageTarget.buyerDisplayName,
+              username: messageTarget.buyerUsername,
+            },
+          ]}
+          initialRole="seller"
+          orderId={messageTarget.orderId || messageTarget.id}
+          orderTitle={messageTarget.listingTitle || ''}
+          onClose={() => setMessageTarget(null)}
+        />
+      )}
     </div>
   );
 }

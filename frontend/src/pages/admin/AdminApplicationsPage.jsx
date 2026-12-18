@@ -8,6 +8,7 @@ import AdminLayout from '../../components/admin/AdminLayout';
 import { getAllApplications, approveSeller, rejectApplication } from '../../services/usersService';
 import { formatDate } from '../../utils/formatters';
 import { CheckCircle, XCircle, Clock, Phone, MessageCircle, Mail } from 'lucide-react';
+import AdminMessageModal from './components/AdminMessageModal';
 
 const TABS = ['all', 'pending', 'approved', 'rejected'];
 
@@ -50,6 +51,7 @@ export default function AdminApplicationsPage({ embedded = false }) {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
   const [actionId, setActionId] = useState(null);
+  const [messageTarget, setMessageTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectInput, setShowRejectInput] = useState(null);
   const [profiles, setProfiles] = useState({});
@@ -238,6 +240,17 @@ export default function AdminApplicationsPage({ embedded = false }) {
                   </p>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setMessageTarget(app)}
+                  disabled={!app.id}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                  style={{ background: '#003BFF' }}
+                >
+                  <MessageCircle size={14} />
+                  Message seller
+                </button>
+
                 <div className="mt-auto pt-3 border-t border-konami-mid-gray flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] text-konami-text-muted">
                     Applied {formatDate(app.submittedAt)}
@@ -300,6 +313,26 @@ export default function AdminApplicationsPage({ embedded = false }) {
             );
           })}
         </div>
+      )}
+
+      {messageTarget && (
+        <AdminMessageModal
+          theme="light"
+          parties={[
+            {
+              role: 'seller',
+              uid: messageTarget.id,
+              name:
+                messageTarget.desiredSellerName ||
+                messageTarget.displayName ||
+                'Seller',
+              username: messageTarget.username || '',
+              email: messageTarget.email || '',
+            },
+          ]}
+          initialRole="seller"
+          onClose={() => setMessageTarget(null)}
+        />
       )}
     </div>
   );

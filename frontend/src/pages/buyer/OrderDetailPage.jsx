@@ -13,6 +13,7 @@ import { buyerGuide, sellerGuide } from '../../utils/orderGuide';
 import OrderStatePanel from '../../components/orders/OrderStatePanel';
 import ContextHint from '../../components/common/ContextHint';
 import ChatWindow from '../../components/chat/ChatWindow';
+import OrderSupportMessages from '../../components/support/OrderSupportMessages';
 import ReviewForm from '../../components/reviews/ReviewForm';
 import {
   Shield, CheckCircle, Mail, KeyRound, Eye, EyeOff, Copy,
@@ -1158,6 +1159,9 @@ export default function OrderDetailPage() {
 
           <div className="flex-1 min-w-0">
             <ChatWindow orderId={id} order={order} currentUserId={currentUser?.uid} />
+            <div className="mt-4">
+              <OrderSupportMessages orderId={id} orderShortId={order.shortId || ''} />
+            </div>
           </div>
         </div>
       </div>
