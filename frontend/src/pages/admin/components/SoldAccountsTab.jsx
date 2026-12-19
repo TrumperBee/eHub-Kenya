@@ -2,11 +2,9 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import {
-  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   ExternalLink,
   ImageOff,
@@ -18,6 +16,8 @@ import {
 } from 'lucide-react';
 import SafeImage from '../../../components/common/SafeImage';
 import AdminMessageModal from './AdminMessageModal';
+import DisputeEvidenceColumns from './DisputeEvidenceColumns';
+import HandoverProgressBar from './HandoverProgressBar';
 import { formatKES } from '../../../utils/formatters';
 import { resolveImageUrl } from '../../../utils/imageUrl';
 import { encodeWhatsAppText, normalizeWhatsAppNumber } from '../../../utils/whatsapp';
@@ -83,9 +83,6 @@ const EMPTY_COUNTS = {
   disputed: 0,
 };
 
-const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-
 function formatDateTime(value) {
   const ms = toMillis(value);
   if (ms == null) return '-';
@@ -98,46 +95,6 @@ function formatDateTime(value) {
     hour: '2-digit',
     minute: '2-digit',
   });
-}
-
-function paidMsOf(account) {
-  const value = account?.paidAt || account?.createdAt || account?.soldAt;
-  if (!value) return 0;
-  const ms = new Date(value).getTime();
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-function formatElapsed(ms) {
-  const totalMinutes = Math.floor(Math.max(0, ms) / 60000);
-  if (totalMinutes < 1) return 'just now';
-  if (totalMinutes < 60) return `${totalMinutes}m`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours < 24) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours ? `${days}d ${remHours}h` : `${days}d`;
-}
-
-/**
- * Live wait state from the payment timestamp. Over 5 hours without
- * credentials turns orange, over 24 hours turns red; once credentials are in
- * the warning is cleared immediately.
- */
-function waitStateOf(account, now) {
-  const paidMs = paidMsOf(account);
-  if (!paidMs) return { elapsed: '', warning: '' };
-  const elapsedMs = Math.max(0, now - paidMs);
-  const waiting =
-    account.stage === 'waiting_delivery' &&
-    account.waitingForCredentials !== false &&
-    !account.credentialsSubmitted;
-  let warning = '';
-  if (waiting) {
-    if (elapsedMs > TWENTY_FOUR_HOURS_MS) warning = 'red';
-    else if (elapsedMs > FIVE_HOURS_MS) warning = 'orange';
-  }
-  return { elapsed: formatElapsed(elapsedMs), warning };
 }
 
 function shortOrderIdOf(value) {
@@ -313,7 +270,6 @@ function SoldAccountCard({
   onMessage,
   onOpenOrder,
 }) {
-  const wait = waitStateOf(account, now);
   const shortId = account.shortId || shortOrderIdOf(account.orderId);
   const title = account.title || 'Untitled listing';
   const photos = Array.isArray(account.photos) ? account.photos : [];
@@ -494,41 +450,12 @@ function SoldAccountCard({
         ))}
       </div>
 
-      {/* Time since payment + warning */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {wait.elapsed && (
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
-            style={{ background: C.surface, border: `1px solid ${C.border}`, color: '#374151' }}
-          >
-            <Clock size={13} />
-            {account.paidAt ? 'Since payment' : 'Since sale'}: {wait.elapsed}
-          </span>
-        )}
-        {account.stageLabel && (
-          <span className="text-[11px] font-semibold" style={{ color: C.textMuted }}>
-            Stage: {account.stageLabel}
-          </span>
-        )}
-      </div>
-
-      {wait.warning && (
-        <div
-          className="mt-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs font-bold leading-relaxed"
-          style={
-            wait.warning === 'red'
-              ? { background: C.redBg, border: `1px solid ${C.redBorder}`, color: C.red }
-              : { background: C.orangeBg, border: `1px solid ${C.orangeBorder}`, color: C.orange }
-          }
-          role="status"
-        >
-          <AlertTriangle size={15} className="shrink-0 mt-0.5" />
-          <span>
-            {wait.warning === 'red'
-              ? 'Over 24 hours without the login shared. Escalate to the seller now.'
-              : 'Over 5 hours without the login shared. Seller reminder needed.'}
-          </span>
-        </div>
+      {/* 5-stage handover progress, time since payment, 1h orange / 5h red */}
+      <HandoverProgressBar order={account} now={now} theme="light" className="mt-3" />
+      {account.stageLabel && (
+        <p className="mt-2 text-[11px] font-semibold" style={{ color: C.textMuted }}>
+          Stage: {account.stageLabel}
+        </p>
       )}
 
       {(disputeReason || account.disputeDetails || disputeEvidence.length > 0 || disputeReplies.length > 0) && (
@@ -547,62 +474,12 @@ function SoldAccountCard({
               {account.disputeDetails}
             </p>
           )}
-          {disputeEvidence.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {disputeEvidence.slice(0, 3).map((url, index) => (
-                <a
-                  key={url}
-                  href={url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block w-16 h-16 rounded-lg overflow-hidden"
-                  style={{ border: `1px solid ${C.border}`, background: '#FFFFFF' }}
-                  aria-label={`Open buyer evidence screenshot ${index + 1}`}
-                >
-                  <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                </a>
-              ))}
-            </div>
-          )}
-          {disputeReplies.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
-                Seller replies ({disputeReplies.length})
-              </p>
-              {disputeReplies.map((reply, index) => (
-                <div
-                  key={reply.id || index}
-                  className="rounded-lg px-2.5 py-2"
-                  style={{ background: '#FFFFFF', border: `1px solid ${C.border}` }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] font-bold" style={{ color: C.text }}>{reply.name || 'Seller'}</p>
-                    <p className="text-[10px]" style={{ color: C.textMuted }}>{formatDateTime(reply.at)}</p>
-                  </div>
-                  <p className="text-xs mt-0.5 whitespace-pre-wrap break-words" style={{ color: '#4B5563' }}>
-                    {reply.message}
-                  </p>
-                  {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {reply.evidence.slice(0, 3).map((url, evidenceIndex) => (
-                        <a
-                          key={url}
-                          href={url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block w-14 h-14 rounded-lg overflow-hidden"
-                          style={{ border: `1px solid ${C.border}` }}
-                          aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
-                        >
-                          <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+          <DisputeEvidenceColumns
+            evidence={disputeEvidence}
+            replies={disputeReplies}
+            theme="light"
+            formatTime={formatDateTime}
+          />
         </div>
       )}
 
@@ -833,6 +710,7 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const [messageRole, setMessageRole] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -878,6 +756,7 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
   };
 
   return (
+    <>
     <LightModal
       title={`Order #${shortId}`}
       subtitle={order?.listingTitle || account?.title || 'Sold account order'}
@@ -919,6 +798,31 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
             <span className="text-[11px] font-semibold" style={{ color: C.textMuted }}>
               Order ID: <span className="font-mono">{shortId}</span>
             </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMessageRole('buyer')}
+              disabled={!order.buyerId}
+              title="Message the buyer as eHub Market Support"
+              className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ background: C.blue }}
+            >
+              <MessageCircle size={16} />
+              Message buyer
+            </button>
+            <button
+              type="button"
+              onClick={() => setMessageRole('seller')}
+              disabled={!order.sellerId}
+              title="Message the seller as eHub Market Support"
+              className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ background: '#FFFFFF', color: C.blue, border: `1.5px solid ${C.blue}` }}
+            >
+              <MessageCircle size={16} />
+              Message seller
+            </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -970,6 +874,8 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
             />
           </div>
 
+          <HandoverProgressBar order={order} theme="light" />
+
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wide mb-1" style={{ color: C.textMuted }}>
               Timeline
@@ -1010,67 +916,12 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
                   Dispute status: {order.disputeStatus}
                 </p>
               )}
-              {orderEvidence.length > 0 && (
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wide mb-1" style={{ color: C.textMuted }}>
-                    Buyer screenshots ({orderEvidence.length})
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {orderEvidence.map((url, index) => (
-                      <a
-                        key={url}
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block w-16 h-16 rounded-lg overflow-hidden"
-                        style={{ border: `1px solid ${C.border}`, background: '#FFFFFF' }}
-                        aria-label={`Open buyer evidence screenshot ${index + 1}`}
-                      >
-                        <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {orderReplies.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: C.textMuted }}>
-                    Seller replies ({orderReplies.length})
-                  </p>
-                  {orderReplies.map((reply, index) => (
-                    <div
-                      key={reply.id || index}
-                      className="rounded-lg px-2.5 py-2"
-                      style={{ background: '#FFFFFF', border: `1px solid ${C.border}` }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[11px] font-bold" style={{ color: C.text }}>{reply.name || 'Seller'}</p>
-                        <p className="text-[10px]" style={{ color: C.textMuted }}>{formatDateTime(reply.at)}</p>
-                      </div>
-                      <p className="text-xs mt-0.5 whitespace-pre-wrap break-words" style={{ color: '#4B5563' }}>
-                        {reply.message}
-                      </p>
-                      {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {reply.evidence.map((url, evidenceIndex) => (
-                            <a
-                              key={url}
-                              href={url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="block w-14 h-14 rounded-lg overflow-hidden"
-                              style={{ border: `1px solid ${C.border}` }}
-                              aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
-                            >
-                              <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                            </a>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+              <DisputeEvidenceColumns
+                evidence={orderEvidence}
+                replies={orderReplies}
+                theme="light"
+                formatTime={formatDateTime}
+              />
             </div>
           )}
 
@@ -1136,6 +987,33 @@ function OrderDetailModal({ orderId, account, fetchOrderDetail, onClose }) {
         </div>
       ) : null}
     </LightModal>
+
+    {messageRole && order && (
+      <AdminMessageModal
+        theme="light"
+        parties={[
+          {
+            role: 'buyer',
+            uid: order.buyerId,
+            name: order.buyerName || order.buyerUsername,
+            username: order.buyerUsername,
+            email: order.buyerEmail,
+          },
+          {
+            role: 'seller',
+            uid: order.sellerId,
+            name: order.sellerName || order.sellerUsername,
+            username: order.sellerUsername,
+            email: order.sellerEmail,
+          },
+        ]}
+        initialRole={messageRole}
+        orderId={order.id || orderId}
+        orderTitle={order.listingTitle || account?.title || ''}
+        onClose={() => setMessageRole('')}
+      />
+    )}
+    </>
   );
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { formatKES } from '../../../../utils/formatters';
 import AdminMessageModal from '../../components/AdminMessageModal';
+import HandoverProgressBar from '../../components/HandoverProgressBar';
 import {
   CopyButton,
   EmptyState,
@@ -44,30 +45,9 @@ const STATUS_OPTIONS = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
-const FIVE_HOURS = 5 * 60 * 60 * 1000;
-
-function deliveryCountdown(order, now) {
-  if (order.status !== 'awaiting_seller_delivery') return null;
-  const startValue = order.paidAt || order.createdAt;
-  if (!startValue) return null;
-  const start = new Date(startValue).getTime();
-  if (Number.isNaN(start)) return null;
-  const remaining = start + FIVE_HOURS - now;
-  const minutes = Math.max(0, Math.ceil(Math.abs(remaining) / 60000));
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  const label = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-  return {
-    overdue: remaining <= 0,
-    approaching: remaining <= 2 * 60 * 60 * 1000,
-    text: remaining <= 0 ? `Overdue by ${label}` : `${label} until 5h warning`,
-  };
-}
-
 function OrderCard({ order, onClick, onMessage, now }) {
   const status = order.disputed ? 'disputed' : order.status;
   const shortId = order.shortId || String(order.id || '').slice(0, 8).toUpperCase();
-  const countdown = deliveryCountdown(order, now);
 
   return (
     <div
@@ -112,40 +92,36 @@ function OrderCard({ order, onClick, onMessage, now }) {
         </p>
       </div>
 
-      {countdown && (
-        <div
-          className="inline-flex items-center gap-1.5 mt-3 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-          style={{
-            color: countdown.overdue || countdown.approaching ? '#FB923C' : 'rgba(255,255,255,0.55)',
-            background:
-              countdown.overdue || countdown.approaching
-                ? 'rgba(249,115,22,0.14)'
-                : 'rgba(255,255,255,0.06)',
-            border: `1px solid ${
-              countdown.overdue || countdown.approaching
-                ? 'rgba(249,115,22,0.34)'
-                : 'rgba(255,255,255,0.1)'
-            }`,
-          }}
-        >
-          <Icon name="clock" size={12} />
-          {countdown.text}
-        </div>
-      )}
+      <HandoverProgressBar order={order} now={now} theme="dark" className="mt-3" />
 
-      <div className="mt-3" onClick={(event) => event.stopPropagation()}>
+      <div className="mt-3 grid grid-cols-2 gap-2" onClick={(event) => event.stopPropagation()}>
         <button
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            onMessage(order);
+            onMessage(order, 'buyer');
           }}
-          disabled={!order.buyerId && !order.sellerId}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled={!order.buyerId}
+          title={order.buyerId ? 'Message the buyer as eHub Market Support' : 'No buyer account linked to this order'}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
           style={{ background: T.blue }}
         >
           <MessageCircle size={14} />
-          Message buyer or seller
+          Message buyer
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onMessage(order, 'seller');
+          }}
+          disabled={!order.sellerId}
+          title={order.sellerId ? 'Message the seller as eHub Market Support' : 'No seller account linked to this order'}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: 'transparent', color: '#8FB0FF', border: '1.5px solid rgba(143,176,255,0.6)' }}
+        >
+          <MessageCircle size={14} />
+          Message seller
         </button>
       </div>
     </div>
@@ -177,6 +153,8 @@ export default function OrdersTab({ data, loading, error, onRefresh, currentStat
     const interval = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(interval);
   }, []);
+
+  const openMessage = (order, role) => setMessageTarget({ order, role });
 
   if (loading) {
     return (
@@ -245,7 +223,7 @@ export default function OrdersTab({ data, loading, error, onRefresh, currentStat
               key={order.id}
               order={order}
               onClick={setSelectedOrder}
-              onMessage={setMessageTarget}
+              onMessage={openMessage}
               now={now}
             />
           ))
@@ -255,10 +233,10 @@ export default function OrdersTab({ data, loading, error, onRefresh, currentStat
       {messageTarget && (
         <AdminMessageModal
           theme="dark"
-          parties={partiesOfOrder(messageTarget)}
-          initialRole="buyer"
-          orderId={messageTarget.id}
-          orderTitle={messageTarget.listingTitle || ''}
+          parties={partiesOfOrder(messageTarget.order)}
+          initialRole={messageTarget.role}
+          orderId={messageTarget.order.id}
+          orderTitle={messageTarget.order.listingTitle || ''}
           onClose={() => setMessageTarget(null)}
         />
       )}

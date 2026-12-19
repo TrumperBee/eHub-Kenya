@@ -131,6 +131,8 @@ function stageTimestampMs(order, stage) {
   if (stage === 'seller_shared_login') {
     return toMillis(order.credentialsSubmittedAt) ?? toMillis(order.sellerSharedLoginAt);
   }
+  if (stage === 'buyer_logged_in') return toMillis(order.buyerLoggedInAt);
+  if (stage === 'buyer_changed_credentials') return toMillis(order.buyerChangedCredentialsAt);
   if (stage === 'handover_done') {
     return (
       toMillis(order.verificationStartedAt) ??

@@ -15,6 +15,7 @@ import AnalyticsTab from './tabs/AnalyticsTab';
 import MarketplaceAdminsTab from './tabs/MarketplaceAdminsTab';
 import AuditLogTab from './tabs/AuditLogTab';
 import SoldAccountsTab from './components/SoldAccountsTab';
+import NeedsAttentionList from './components/NeedsAttentionList';
 import { BACKEND_URL } from '../../utils/constants';
 import { formatKES } from '../../utils/formatters';
 import { useAuth } from '../../context/AuthContext';
@@ -641,6 +642,12 @@ export default function AdminDashboardPage() {
             </button>
           </div>
         )}
+
+        <NeedsAttentionList
+          items={Array.isArray(overview?.needsAttention) ? overview.needsAttention : []}
+          theme="light"
+          onOpen={() => setTab('orders')}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {cards.map((card) => (

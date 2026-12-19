@@ -8,11 +8,15 @@ import { ChevronDown, ChevronUp, CheckCircle, MessageCircle, RotateCcw, X } from
 import { resolveOrder } from '../../services/paymentService';
 import { getAdminOrders } from '../../services/adminDataService';
 import AdminMessageModal from './components/AdminMessageModal';
+import DisputeEvidenceColumns from './components/DisputeEvidenceColumns';
+import HandoverProgressBar from './components/HandoverProgressBar';
 import {
   HANDOVER_STAGES,
   HANDOVER_STAGE_LABELS,
   accountLinkTypeLabel,
   disputeReasonLabel,
+  formatElapsedSince,
+  handoverProgressOf,
   stageTimestampMs,
   toMillis,
 } from '../../utils/handover';
@@ -61,6 +65,49 @@ const partiesOfOrder = (order) =>
     },
   ].filter((party) => party.uid);
 
+/**
+ * Compact always-visible 5-stage handover track for the orders table row. The
+ * full HandoverProgressBar (with each stage's completed time) is in the
+ * expanded row below.
+ */
+function RowHandoverProgress({ order, now }) {
+  const progress = handoverProgressOf(order, now);
+  if (!progress.stages.some((stage) => stage.reached)) return null;
+  const color =
+    progress.urgency === 'red'
+      ? '#DC2626'
+      : progress.urgency === 'orange'
+        ? '#EA580C'
+        : '#003BFF';
+  const urgencyLabel =
+    progress.urgency === 'orange'
+      ? '1h+ no login share'
+      : progress.urgency === 'red'
+        ? '5h+ no login share'
+        : '';
+  return (
+    <div className="mt-1.5 min-w-[110px]" aria-label="Handover progress">
+      <div className="grid grid-cols-5 gap-0.5">
+        {progress.stages.map((stage) => (
+          <span
+            key={stage.stage}
+            className="h-1.5 rounded-full"
+            style={{ background: stage.reached ? color : '#E5E7EB' }}
+            title={`${stage.label}: ${stage.reached ? 'done' : 'not yet'}`}
+          />
+        ))}
+      </div>
+      <p
+        className="text-[10px] font-semibold mt-1 leading-tight"
+        style={{ color: progress.urgency === 'none' ? '#6B7280' : color }}
+      >
+        {progress.elapsedMs != null ? `Since payment: ${formatElapsedSince(progress.elapsedMs)}` : ''}
+        {urgencyLabel ? ` · ${urgencyLabel}` : ''}
+      </p>
+    </div>
+  );
+}
+
 export default function AdminOrdersPage({ embedded = false }) {
   const [orders, setOrders] = useState([]);
   const [statusOptions, setStatusOptions] = useState(DEFAULT_FILTERS);
@@ -74,6 +121,12 @@ export default function AdminOrdersPage({ embedded = false }) {
   const [acting, setActing] = useState(false);
   const [filter, setFilter] = useState('all');
   const [reloadTick, setReloadTick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -243,28 +296,41 @@ export default function AdminOrdersPage({ embedded = false }) {
                         <span className={`text-xs font-semibold ${isDisputed ? 'text-konami-red' : cfg.color || 'text-konami-text-dim'}`}>
                           {statusText}
                         </span>
+                        <RowHandoverProgress order={order} now={now} />
                       </td>
                       <td className="py-3 text-sm text-konami-text-dim">{order.escrowStatus || '-'}</td>
                       <td className="py-3 text-sm text-konami-text-dim">{formatDate(order.createdAt)}</td>
                       <td className="py-3">
-                        <div className="flex gap-1">
+                        <div className="flex flex-wrap gap-1">
                           <button
                             type="button"
                             onClick={() => setExpanded(isExpanded ? null : order.id)}
                             className="px-2 py-1 text-xs bg-konami-light-gray text-konami-text-dim rounded-lg border border-konami-mid-gray hover:text-konami-text transition-colors"
+                            aria-label={isExpanded ? 'Collapse order details' : 'Expand order details'}
                           >
                             {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                           </button>
                           <button
                             type="button"
-                            onClick={() => setMessageTarget(order)}
-                            disabled={!order.buyerId && !order.sellerId}
-                            title="Message the buyer or seller as eHub Market Support"
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-white rounded-lg transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                            onClick={() => setMessageTarget({ order, role: 'buyer' })}
+                            disabled={!order.buyerId}
+                            title="Message the buyer as eHub Market Support"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-white rounded-lg transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                             style={{ background: '#003BFF' }}
                           >
                             <MessageCircle size={13} />
-                            Message
+                            Message buyer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMessageTarget({ order, role: 'seller' })}
+                            disabled={!order.sellerId}
+                            title="Message the seller as eHub Market Support"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                            style={{ borderColor: '#003BFF', color: '#003BFF', background: '#FFFFFF' }}
+                          >
+                            <MessageCircle size={13} />
+                            Message seller
                           </button>
                           {canRelease && (
                             <button
@@ -302,6 +368,7 @@ export default function AdminOrdersPage({ embedded = false }) {
                       return (
                         <tr key={`${order.id}-expanded`}>
                           <td colSpan={11} className="px-4 py-4 bg-gray-50">
+                            <HandoverProgressBar order={order} now={now} theme="light" className="mb-4" />
                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs text-konami-text-dim">
                               <div className="space-y-1">
                                 <p className="font-heading text-[11px] font-bold uppercase tracking-wide text-konami-text-muted mb-1.5">
@@ -378,59 +445,13 @@ export default function AdminOrdersPage({ embedded = false }) {
                                 {order.disputeDetails && (
                                   <p className="text-konami-text-dim whitespace-pre-wrap break-words">{order.disputeDetails}</p>
                                 )}
-                                {evidence.length > 0 && (
-                                  <div>
-                                    <p className="text-[10px] font-bold uppercase tracking-wide text-konami-text-muted mb-1">
-                                      Buyer screenshots ({evidence.length})
-                                    </p>
-                                    <div className="flex flex-wrap gap-2">
-                                      {evidence.map((url, index) => (
-                                        <a
-                                          key={url}
-                                          href={url}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="block w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-white"
-                                          aria-label={`Open buyer evidence screenshot ${index + 1}`}
-                                        >
-                                          <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                                        </a>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                                {replies.length > 0 && (
-                                  <div className="space-y-1.5">
-                                    <p className="text-[10px] font-bold uppercase tracking-wide text-konami-text-muted">
-                                      Seller replies ({replies.length})
-                                    </p>
-                                    {replies.map((reply, index) => (
-                                      <div key={reply.id || index} className="rounded-lg bg-white border border-gray-200 px-3 py-2">
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <p className="text-[11px] font-bold text-konami-text">{reply.name || 'Seller'}</p>
-                                          <p className="text-[10px] text-konami-text-muted">{formatStageTime(reply.at)}</p>
-                                        </div>
-                                        <p className="text-xs mt-0.5 text-konami-text-dim whitespace-pre-wrap break-words">{reply.message}</p>
-                                        {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
-                                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                            {reply.evidence.map((url, evidenceIndex) => (
-                                              <a
-                                                key={url}
-                                                href={url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className="block w-14 h-14 rounded-lg overflow-hidden border border-gray-200"
-                                                aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
-                                              >
-                                                <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                                              </a>
-                                            ))}
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
+                                <DisputeEvidenceColumns
+                                  evidence={evidence}
+                                  replies={replies}
+                                  theme="light"
+                                  formatTime={formatStageTime}
+                                  className="mt-2"
+                                />
                               </div>
                             )}
                           </td>
@@ -510,10 +531,10 @@ export default function AdminOrdersPage({ embedded = false }) {
       {messageTarget && (
         <AdminMessageModal
           theme="light"
-          parties={partiesOfOrder(messageTarget)}
-          initialRole="buyer"
-          orderId={messageTarget.id}
-          orderTitle={messageTarget.listingTitle || ''}
+          parties={partiesOfOrder(messageTarget.order)}
+          initialRole={messageTarget.role}
+          orderId={messageTarget.order.id}
+          orderTitle={messageTarget.order.listingTitle || ''}
           onClose={() => setMessageTarget(null)}
         />
       )}

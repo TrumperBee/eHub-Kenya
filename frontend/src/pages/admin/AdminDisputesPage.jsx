@@ -39,6 +39,9 @@ import {
 } from '../../services/disputeResolver';
 import { getOrderMessagesRef } from '../../services/chatService';
 import { resolveOrder } from '../../services/paymentService';
+import AdminMessageModal from './components/AdminMessageModal';
+import DisputeEvidenceColumns from './components/DisputeEvidenceColumns';
+import HandoverProgressBar from './components/HandoverProgressBar';
 import {
   HANDOVER_STAGES,
   HANDOVER_STAGE_LABELS,
@@ -113,6 +116,7 @@ export default function AdminDisputesPage({ embedded = false }) {
   const [pendingResolution, setPendingResolution] = useState(null);
   const [resolving, setResolving] = useState(false);
   const [markingReview, setMarkingReview] = useState(false);
+  const [messageRole, setMessageRole] = useState('');
 
   const enriched = useRef(new Set());
   const resolvedStatusRef = useRef([]);
@@ -316,6 +320,7 @@ export default function AdminDisputesPage({ embedded = false }) {
     setCredentials(null);
     setCredentialsLoading(false);
     setMessages([]);
+    setMessageRole('');
   };
 
   const handleMarkUnderReview = async (order) => {
@@ -566,8 +571,32 @@ export default function AdminDisputesPage({ embedded = false }) {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMessageRole('buyer')}
+                  disabled={!selected.buyerId}
+                  title="Message the buyer as eHub Market Support"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white rounded-xl transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                  style={{ background: '#003BFF' }}
+                >
+                  <MessageSquare size={14} /> Message buyer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMessageRole('seller')}
+                  disabled={!selected.sellerId}
+                  title="Message the seller as eHub Market Support"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl border transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  style={{ borderColor: '#003BFF', color: '#003BFF', background: '#FFFFFF' }}
+                >
+                  <MessageSquare size={14} /> Message seller
+                </button>
+              </div>
+
               <div>
                 <p className="text-xs font-semibold text-konami-text-muted mb-2">Handover stages</p>
+                <HandoverProgressBar order={selected} theme="light" className="mb-2" />
                 {(() => {
                   const stageMap =
                     selected.handoverStages && typeof selected.handoverStages === 'object'
@@ -628,63 +657,15 @@ export default function AdminDisputesPage({ embedded = false }) {
                 {selected.disputeDetails && (
                   <p className="text-sm text-konami-text-dim mt-2 whitespace-pre-wrap break-words">{selected.disputeDetails}</p>
                 )}
-                {Array.isArray(selected.disputeEvidence) && selected.disputeEvidence.length > 0 && (
-                  <div className="mt-3">
-                    <p className="text-[11px] font-semibold text-konami-text-muted mb-1.5">
-                      Buyer screenshots ({selected.disputeEvidence.length})
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {selected.disputeEvidence.map((url, index) => (
-                        <a
-                          key={url}
-                          href={url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block w-20 h-20 rounded-lg overflow-hidden border border-gray-200 bg-white"
-                          aria-label={`Open buyer evidence screenshot ${index + 1}`}
-                        >
-                          <img src={url} alt={`Buyer evidence ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {Array.isArray(selected.disputeReplies) && selected.disputeReplies.length > 0 && (
-                <div>
-                  <p className="text-xs font-semibold text-konami-text-muted mb-2">
-                    Seller replies ({selected.disputeReplies.length})
-                  </p>
-                  <div className="space-y-2">
-                    {selected.disputeReplies.map((reply, index) => (
-                      <div key={reply.id || index} className="p-3 bg-konami-light-gray rounded-xl space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-semibold text-konami-text">{reply.name || 'Seller'}</p>
-                          <p className="text-[11px] text-konami-text-muted">{formatDisputeDateTime(reply.at)}</p>
-                        </div>
-                        <p className="text-xs text-konami-text-dim whitespace-pre-wrap break-words">{reply.message}</p>
-                        {Array.isArray(reply.evidence) && reply.evidence.length > 0 && (
-                          <div className="flex flex-wrap gap-2">
-                            {reply.evidence.map((url, evidenceIndex) => (
-                              <a
-                                key={url}
-                                href={url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="block w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-white"
-                                aria-label={`Open seller reply screenshot ${evidenceIndex + 1}`}
-                              >
-                                <img src={url} alt={`Seller reply screenshot ${evidenceIndex + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                              </a>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <DisputeEvidenceColumns
+                evidence={selected.disputeEvidence}
+                replies={selected.disputeReplies}
+                theme="light"
+                formatTime={formatDisputeDateTime}
+                className="mt-3"
+              />
 
               <div>
                 <p className="text-xs font-semibold text-konami-text-muted mb-2 flex items-center gap-1.5">
@@ -832,6 +813,32 @@ export default function AdminDisputesPage({ embedded = false }) {
             </div>
           </div>
         </div>
+      )}
+
+      {selected && messageRole && (
+        <AdminMessageModal
+          theme="light"
+          parties={[
+            {
+              role: 'buyer',
+              uid: selected.buyerId,
+              name: selected.buyerName,
+              username: selected.buyerUsername,
+              email: selected.buyerEmail,
+            },
+            {
+              role: 'seller',
+              uid: selected.sellerId,
+              name: selected.sellerName,
+              username: selected.sellerUsername,
+              email: selected.sellerEmail,
+            },
+          ]}
+          initialRole={messageRole}
+          orderId={selected.id}
+          orderTitle={selected.listingTitle || ''}
+          onClose={() => setMessageRole('')}
+        />
       )}
     </>
   );

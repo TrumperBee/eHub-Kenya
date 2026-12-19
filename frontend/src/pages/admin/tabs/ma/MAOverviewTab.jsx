@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
 import { EmptyState, ErrorState, Icon, Skeleton, T, timeAgo } from '../../components/MAUI';
 import MAChartsSection, { MAChartsSkeleton } from '../../components/MACharts';
+import NeedsAttentionList from '../../components/NeedsAttentionList';
 
 function TrendLine({ trend = 0, label = 'vs yesterday' }) {
   const up = trend > 0;
@@ -144,7 +145,7 @@ function HealthItem({ label, value, icon, color }) {
   );
 }
 
-export default function OverviewTab({ data, loading, error, onRefresh, onNavigate }) {
+export default function OverviewTab({ data, loading, error, onRefresh, onNavigate, onOpenOrder }) {
   const [refreshing, setRefreshing] = useState(false);
 
   const handleRefresh = async () => {
@@ -228,6 +229,15 @@ export default function OverviewTab({ data, loading, error, onRefresh, onNavigat
           {error}
         </div>
       )}
+
+      <NeedsAttentionList
+        items={Array.isArray(data.needsAttention) ? data.needsAttention : []}
+        theme="dark"
+        onOpen={(order) => {
+          if (onOpenOrder) onOpenOrder(order);
+          else onNavigate?.('orders');
+        }}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         <StatCard

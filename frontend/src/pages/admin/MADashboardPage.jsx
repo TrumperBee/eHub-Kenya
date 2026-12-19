@@ -303,6 +303,21 @@ export default function MADashboardPage() {
     }
   };
 
+  // "Needs attention" items come from the lightweight overview payload; open
+  // the modal straight away then swap in the full order detail once loaded.
+  const openAttentionOrder = (order) => {
+    if (!order?.id) return;
+    setSelectedOrder(order);
+    Promise.resolve(getMAOrderDetail(order.id))
+      .then((payload) => {
+        const full = payload?.order || payload;
+        if (full && full.id) {
+          setSelectedOrder((current) => (current && current.id === order.id ? full : current));
+        }
+      })
+      .catch(() => {});
+  };
+
   return (
     <div key={activeTab} className="ma-fade">
       <NoIndexMeta />
@@ -313,6 +328,7 @@ export default function MADashboardPage() {
           error={overviewError}
           onRefresh={refreshOverview}
           onNavigate={setTab}
+          onOpenOrder={openAttentionOrder}
         />
       )}
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { formatKES } from '../../../../utils/formatters';
 import {
   HANDOVER_STAGES,
@@ -6,6 +7,9 @@ import {
   disputeReasonLabel,
   stageTimestampMs,
 } from '../../../../utils/handover';
+import AdminMessageModal from '../../components/AdminMessageModal';
+import DisputeEvidenceColumns from '../../components/DisputeEvidenceColumns';
+import HandoverProgressBar from '../../components/HandoverProgressBar';
 import {
   CopyButton,
   Icon,
@@ -15,6 +19,24 @@ import {
   WhatsAppButton,
   formatDateTime,
 } from '../../components/MAUI';
+
+const partiesOfOrder = (order) =>
+  [
+    {
+      role: 'buyer',
+      uid: order.buyerId,
+      name: order.buyerName || order.buyerUsername,
+      username: order.buyerUsername,
+      email: order.buyerEmail,
+    },
+    {
+      role: 'seller',
+      uid: order.sellerId,
+      name: order.sellerName || order.sellerUsername,
+      username: order.sellerUsername,
+      email: order.sellerEmail,
+    },
+  ].filter((party) => party.uid);
 
 function TimelineStep({ label, time, done, actor, doneLabel = '', optional = false, last }) {
   return (
@@ -63,7 +85,7 @@ function TimelineStep({ label, time, done, actor, doneLabel = '', optional = fal
   );
 }
 
-function PartyCard({ role, name, phone, email, message }) {
+function PartyCard({ role, name, phone, email, message, onMessage, canMessage }) {
   return (
     <div className="rounded-xl p-4" style={{ background: 'rgba(255,255,255,0.04)', border: `1px solid ${T.border}` }}>
       <p className="text-[10px] font-bold uppercase tracking-[0.14em] mb-2.5" style={{ color: T.muted }}>{role}</p>
@@ -85,36 +107,31 @@ function PartyCard({ role, name, phone, email, message }) {
         {phone && <CopyButton value={phone} label="Copy" />}
       </div>
 
-      <div className="mt-2.5">
+      <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
         <WhatsAppButton phone={phone} message={message} label="WhatsApp" />
-      </div>
-    </div>
-  );
-}
-
-function EvidenceGrid({ urls = [] }) {
-  if (!Array.isArray(urls) || urls.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-2 mt-3">
-      {urls.map((url, index) => (
-        <a
-          key={url}
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="block w-20 h-20 rounded-lg overflow-hidden"
-          style={{ border: `1px solid ${T.border}`, background: 'rgba(0,8,35,0.55)' }}
-          aria-label={`Open evidence screenshot ${index + 1}`}
+        <button
+          type="button"
+          onClick={onMessage}
+          disabled={!canMessage}
+          title={
+            canMessage
+              ? `Message the ${role.toLowerCase()} as eHub Market Support`
+              : `No ${role.toLowerCase()} account linked to this order`
+          }
+          className="inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+          style={{ background: T.blue }}
         >
-          <img src={url} alt={`Evidence screenshot ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
-        </a>
-      ))}
+          <MessageCircle size={14} />
+          Message {role.toLowerCase()}
+        </button>
+      </div>
     </div>
   );
 }
 
 export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSeller }) {
   const [submitting, setSubmitting] = useState('');
+  const [messageRole, setMessageRole] = useState('');
 
   if (!order) return null;
 
@@ -211,6 +228,8 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
             phone={order.buyerPhone || order.buyerWhatsapp}
             email={order.buyerEmail}
             message={`Hello, this is eHub Market support regarding order #${shortId}.`}
+            onMessage={() => setMessageRole('buyer')}
+            canMessage={Boolean(order.buyerId)}
           />
           <PartyCard
             role="Seller"
@@ -218,11 +237,14 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
             phone={order.sellerPhone || order.sellerWhatsapp}
             email={order.sellerEmail}
             message={`Hello, this is eHub Market support regarding order #${shortId}.`}
+            onMessage={() => setMessageRole('seller')}
+            canMessage={Boolean(order.sellerId)}
           />
         </div>
 
         <section>
           <h3 className="text-sm font-bold mb-3">Handover Timeline</h3>
+          <HandoverProgressBar order={order} theme="dark" className="mb-3" />
           <div className="pl-0.5">
             {steps.map((step, index) => (
               <TimelineStep
@@ -284,38 +306,13 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
               </p>
             )}
 
-            {evidence.length > 0 && (
-              <div className="mt-3">
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: T.muted }}>
-                  Buyer screenshots ({evidence.length})
-                </p>
-                <EvidenceGrid urls={evidence} />
-              </div>
-            )}
-
-            {replies.length > 0 && (
-              <div className="mt-4 space-y-2">
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: T.muted }}>
-                  Seller replies ({replies.length})
-                </p>
-                {replies.map((reply, index) => (
-                  <div
-                    key={reply.id || index}
-                    className="rounded-lg p-3"
-                    style={{ background: 'rgba(0,8,35,0.4)', border: `1px solid ${T.border}` }}
-                  >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-xs font-semibold text-white">{reply.name || 'Seller'}</p>
-                      <p className="text-[10px]" style={{ color: T.muted }}>{formatDateTime(reply.at)}</p>
-                    </div>
-                    <p className="text-xs mt-1 whitespace-pre-wrap break-words" style={{ color: T.secondary }}>
-                      {reply.message}
-                    </p>
-                    <EvidenceGrid urls={reply.evidence} />
-                  </div>
-                ))}
-              </div>
-            )}
+            <DisputeEvidenceColumns
+              evidence={evidence}
+              replies={replies}
+              theme="dark"
+              formatTime={formatDateTime}
+              className="mt-3"
+            />
 
             {status === 'disputed' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-4">
@@ -342,6 +339,17 @@ export default function OrderDetailModal({ order, onClose, onRuleBuyer, onRuleSe
           </section>
         )}
       </div>
+
+      {messageRole && (
+        <AdminMessageModal
+          theme="dark"
+          parties={partiesOfOrder(order)}
+          initialRole={messageRole}
+          orderId={order.id}
+          orderTitle={order.listingTitle || ''}
+          onClose={() => setMessageRole('')}
+        />
+      )}
     </Modal>
   );
 }

@@ -13,6 +13,7 @@ const {
   sendDisputeResolvedEmail,
 } = require('../services/emailService');
 const { sendPushToUser } = require('../services/pushService');
+const { logAction } = require('../services/auditLog');
 const { sellerPayout } = require('../utils/payouts');
 const { getPlatformFeePercent } = require('../services/adminData');
 const { sellerCompletedSalePatch } = require('../services/sellerSalesCount');
@@ -1310,6 +1311,45 @@ async function resolve(req, res) {
         { merge: true }
       ).catch((err) => console.error('Dispute record update error:', err));
     }
+
+    // Audit trail: dispute rulings use the same action names as the Marketplace
+    // Admin Control Centre so both dashboards show one resolution history.
+    const auditAction = isDisputed
+      ? isRelease
+        ? 'dispute.ruledForSeller'
+        : 'dispute.ruledForBuyer'
+      : isRelease
+        ? 'order.escrowReleased'
+        : 'order.refunded';
+    await logAction({
+      actorUid: actor.uid || '',
+      actorEmail: actor.email || '',
+      actorRole: 'superAdmin',
+      action: auditAction,
+      targetType: 'order',
+      targetId: orderId,
+      targetDescription: `Order #${String(orderId).slice(0, 8).toUpperCase()}${
+        order.listingTitle ? ` — ${order.listingTitle}` : ''
+      }`,
+      metadata: {
+        amount: Number(order.amount) || 0,
+        buyerId: order.buyerId || '',
+        sellerId: order.sellerId || '',
+        listingId: order.listingId || '',
+        disputeReason: order.disputeReason || '',
+        disputed: isDisputed,
+        resolution: isRelease
+          ? isDisputed
+            ? 'seller_favored'
+            : 'released_to_seller'
+          : isDisputed
+            ? 'buyer_favored'
+            : 'refunded',
+        resolutionKey,
+        adminNote: adminNote || '',
+      },
+      ip: req.ip,
+    });
 
     if (isRelease) {
       if (order.listingId) {

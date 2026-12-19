@@ -1,6 +1,7 @@
 const { adminDb, admin } = require('./firebaseAdmin');
 const { canonicalStatus } = require('./orderStateMachine');
 const { verificationStartMs, verificationDeadlineMs, verificationStatusAt } = require('./verificationWindow');
+const { buyerWindowReminderDue } = require('./handoverProgress');
 const { sellerCompletedSalePatch } = require('./sellerSalesCount');
 const { sendPushToUser } = require('./pushService');
 const logger = require('../utils/logger');
@@ -19,20 +20,31 @@ const sellerCompletedSaleUpdate = () => sellerCompletedSalePatch({
 });
 
 /**
- * Create in-app notification for a user.
+ * Create in-app notification for a user in both feeds the app reads: the
+ * top-level `notifications` collection (bell) and the per-account
+ * `users/{uid}/notifications` subcollection.
  */
 async function createNotification({ userId, title, message, type, orderId }) {
   try {
     if (!userId) return;
-    await adminDb.collection('notifications').add({
-      userId,
+    const createdAt = serverTimestamp();
+    const payload = {
       title,
       message,
       type,
       orderId: orderId || null,
       read: false,
-      createdAt: serverTimestamp(),
-    });
+      createdAt,
+    };
+    const results = await Promise.allSettled([
+      adminDb.collection('notifications').add({ userId, ...payload }),
+      adminDb.collection('users').doc(userId).collection('notifications').add(payload),
+    ]);
+    results
+      .filter((result) => result.status === 'rejected')
+      .forEach((result) =>
+        logger.warn(`autoComplete notification write failed: ${result.reason?.message || result.reason}`)
+      );
   } catch (err) {
     logger.warn(`autoComplete notification write failed: ${err.message}`);
   }
@@ -252,17 +264,92 @@ async function expirePendingPaymentOrders({ nowMs = Date.now(), limit = 100 } = 
 }
 
 /**
- * Main pass: runs both auto-complete and expiry checks.
+ * Buyer reminder 10 minutes into the 30-minute check window (started by the
+ * seller tapping "Handover done") when the buyer has not confirmed or reported
+ * a problem yet. Push + in-app, with the time left before the window closes.
+ * Idempotent: `buyerWindowReminderSentAt` is claimed in a transaction.
+ */
+async function sendBuyerWindowReminders({ nowMs = Date.now(), limit = 100 } = {}) {
+  const results = { scanned: 0, reminded: 0, skipped: 0, failed: 0 };
+
+  const snap = await adminDb
+    .collection('orders')
+    .where('status', 'in', ['awaiting_seller_delivery', 'credentials_submitted'])
+    .limit(limit)
+    .get();
+
+  results.scanned = snap.size;
+
+  for (const doc of snap.docs) {
+    const order = { id: doc.id, ...doc.data() };
+    if (!buyerWindowReminderDue(order, nowMs)) {
+      results.skipped += 1;
+      continue;
+    }
+
+    try {
+      const claimed = await adminDb.runTransaction(async (tx) => {
+        const freshSnap = await tx.get(doc.ref);
+        if (!freshSnap.exists) return null;
+        const freshOrder = { id: freshSnap.id, ...freshSnap.data() };
+        if (!buyerWindowReminderDue(freshOrder, nowMs)) return null;
+
+        tx.update(doc.ref, {
+          buyerWindowReminderSentAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return freshOrder;
+      });
+
+      if (!claimed) {
+        results.skipped += 1;
+        continue;
+      }
+
+      results.reminded += 1;
+      const deadlineMs = verificationDeadlineMs(claimed);
+      const remainingMs = deadlineMs != null ? Math.max(0, deadlineMs - nowMs) : 0;
+      const minutesLeft = Math.max(1, Math.ceil(remainingMs / 60000));
+      const timeLeft = `${minutesLeft} minute${minutesLeft === 1 ? '' : 's'} left`;
+      const title = 'Confirm your account handover';
+
+      await Promise.allSettled([
+        createNotification({
+          userId: claimed.buyerId,
+          title,
+          message: `You have ${timeLeft} to confirm the account for "${claimed.listingTitle || 'your order'}" works. Tap "Confirm, all good" or report a problem before the window closes.`,
+          type: 'order',
+          orderId: doc.id,
+        }),
+        sendPushToUser(claimed.buyerId, {
+          title,
+          body: `${timeLeft} to confirm your account works or report a problem.`,
+          url: `/orders/${doc.id}`,
+        }),
+      ]);
+    } catch (err) {
+      results.failed += 1;
+      logger.error(`buyer window reminder failed for order ${doc.id}: ${err.message}`);
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Main pass: runs auto-complete, buyer window reminders and expiry checks.
  */
 async function runAutoCompletePass({ nowMs = Date.now(), limit = 100 } = {}) {
-  const [completeResults, expireResults] = await Promise.allSettled([
+  const [completeResults, expireResults, reminderResults] = await Promise.allSettled([
     autoCompleteExpiredVerificationOrders({ nowMs, limit }),
     expirePendingPaymentOrders({ nowMs, limit }),
+    sendBuyerWindowReminders({ nowMs, limit }),
   ]);
 
   return {
     autoComplete: completeResults.status === 'fulfilled' ? completeResults.value : { error: completeResults.reason?.message },
     expirePending: expireResults.status === 'fulfilled' ? expireResults.value : { error: expireResults.reason?.message },
+    buyerReminders: reminderResults.status === 'fulfilled' ? reminderResults.value : { error: reminderResults.reason?.message },
   };
 }
 
@@ -282,7 +369,8 @@ function startAutoCompleteScheduler() {
       const result = await runAutoCompletePass();
       logger.info(
         `autoComplete pass: verification expired ${result.autoComplete?.completed || 0} orders, ` +
-        `payment expired ${result.expirePending?.expired || 0} orders`
+        `payment expired ${result.expirePending?.expired || 0} orders, ` +
+        `buyer reminders ${result.buyerReminders?.reminded || 0}`
       );
     } catch (err) {
       logger.error(`autoComplete pass crashed: ${err.message}`);
@@ -311,6 +399,7 @@ module.exports = {
   runAutoCompletePass,
   autoCompleteExpiredVerificationOrders,
   expirePendingPaymentOrders,
+  sendBuyerWindowReminders,
   startAutoCompleteScheduler,
   stopAutoCompleteScheduler,
 };

@@ -7,12 +7,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  LOGIN_REMINDER_AFTER_MS,
   REMINDER_AFTER_MS,
   FLAG_AFTER_MS,
   MAX_WARNINGS,
   overdueClockMs,
   overdueAgeMs,
   overdueStage,
+  loginReminderDue,
   nextSellerState,
 } = require('../src/utils/overduePolicy');
 
@@ -24,10 +26,27 @@ const orderAt = (ageMs, extra = {}) => ({
   ...extra,
 });
 
-test('thresholds are 5h reminder, 24h flag, 3 warnings', () => {
+test('thresholds are 1h handover reminder, 5h reminder, 24h flag, 3 warnings', () => {
+  assert.equal(LOGIN_REMINDER_AFTER_MS, 1 * HOUR);
   assert.equal(REMINDER_AFTER_MS, 5 * HOUR);
   assert.equal(FLAG_AFTER_MS, 24 * HOUR);
   assert.equal(MAX_WARNINGS, 3);
+});
+
+test('the 1-hour handover reminder fires once at the boundary and stops on login share', () => {
+  assert.equal(loginReminderDue(orderAt(HOUR - 1), NOW), false);
+  assert.equal(loginReminderDue(orderAt(HOUR), NOW), true);
+  assert.equal(loginReminderDue(orderAt(2 * HOUR), NOW), true);
+  assert.equal(loginReminderDue(orderAt(2 * HOUR, { sellerHandoverReminderSentAt: { seconds: 1 } }), NOW), false);
+  assert.equal(
+    loginReminderDue(orderAt(2 * HOUR, { handoverStage: 'seller_shared_login' }), NOW),
+    false
+  );
+  assert.equal(loginReminderDue(orderAt(2 * HOUR, { status: 'credentials_submitted' }), NOW), false);
+  // If the 5h reminder or 24h flag is already due, those take over so the
+  // seller never receives both a 1h and a 5h/24h message in the same pass.
+  assert.equal(loginReminderDue(orderAt(6 * HOUR), NOW), false);
+  assert.equal(loginReminderDue(orderAt(25 * HOUR), NOW), false);
 });
 
 test('the clock prefers paidAt and falls back to createdAt', () => {

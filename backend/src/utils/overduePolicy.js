@@ -6,7 +6,8 @@
 //
 // Timeline for a paid order where the seller has not shared the login yet
 // (`seller_shared_login` stage not reached):
-//   paidAt + 5h   -> one reminder (push + in-app + email), never repeated
+//   paidAt + 1h   -> first handover reminder (push + in-app to seller), once
+//   paidAt + 5h   -> overdue reminder (push + in-app + email), never repeated
 //   paidAt + 24h  -> escalate: increment the seller's `warnings`, show the red
 //                    banner on the order, and auto-suspend at MAX_WARNINGS
 //
@@ -21,6 +22,7 @@ const { hasReachedStage } = require('../services/handoverStages');
 
 const HOUR = 60 * 60 * 1000;
 
+const LOGIN_REMINDER_AFTER_MS = 1 * HOUR;
 const REMINDER_AFTER_MS = 5 * HOUR;
 const FLAG_AFTER_MS = 24 * HOUR;
 const MAX_WARNINGS = 3;
@@ -76,6 +78,27 @@ function overdueStage(order, nowMs) {
 }
 
 /**
+ * 1-hour handover reminder: the seller has had the paid order for an hour and
+ * still has not tapped "I have shared the login details". Once-only, tracked by
+ * `sellerHandoverReminderSentAt`. Skipped when the 5h/24h reminder already went
+ * out so the seller is never sent two reminders in the same pass.
+ */
+function loginReminderDue(order, nowMs) {
+  if (!order) return false;
+  if (order.status !== 'awaiting_seller_delivery') return false;
+  if (hasReachedStage(order, 'seller_shared_login')) return false;
+  if (order.sellerHandoverReminderSentAt) return false;
+  if (order.sellerOverdueReminderSentAt || order.sellerOverdueFlaggedAt) return false;
+  // At 5h+ the 5h reminder / 24h flag takes over, so this 1h reminder must not
+  // also fire in the same pass.
+  if (overdueStage(order, nowMs) !== 'none') return false;
+
+  const age = overdueAgeMs(order, nowMs);
+  if (age == null) return false;
+  return age >= LOGIN_REMINDER_AFTER_MS;
+}
+
+/**
  * Seller state after one flag. A suspended seller is never suspended twice and
  * the warning counter stops at the threshold so the UI cannot show 4/3 or 47.
  *
@@ -97,6 +120,7 @@ function nextSellerState(userData = {}, { maxWarnings = MAX_WARNINGS } = {}) {
 }
 
 module.exports = {
+  LOGIN_REMINDER_AFTER_MS,
   REMINDER_AFTER_MS,
   FLAG_AFTER_MS,
   MAX_WARNINGS,
@@ -104,5 +128,6 @@ module.exports = {
   overdueClockMs,
   overdueAgeMs,
   overdueStage,
+  loginReminderDue,
   nextSellerState,
 };

@@ -27,6 +27,7 @@ const {
   sanitizeSellerReplies,
   disputeReasonLabel,
 } = require('./handoverStages');
+const { handoverProgress } = require('./handoverProgress');
 
 /**
  * SHARED ADMIN DATA SOURCE
@@ -259,6 +260,41 @@ function buildHandoverStagesView(raw = {}) {
   return view;
 }
 
+/**
+ * Serialisable handover progress for API responses: every stage with its ISO
+ * time, elapsed time since payment, the 1h orange / 5h red urgency level and
+ * the open-window "needs attention" flag. Both dashboards consume this same
+ * shape so their progress bars cannot disagree.
+ */
+function buildHandoverProgressView(progress = {}) {
+  return {
+    stage: progress.stage || '',
+    stageIndex: Number.isInteger(progress.stageIndex) ? progress.stageIndex : -1,
+    stages: (progress.stages || []).map((stage) => ({
+      stage: stage.stage,
+      label: stage.label,
+      at: isoDateOrNull(stage.atMs),
+      atMs: stage.atMs || 0,
+      reached: Boolean(stage.reached),
+      optional: Boolean(stage.optional),
+      by: stage.by || '',
+      role: stage.role || '',
+      name: stage.name || '',
+    })),
+    paidAt: isoDateOrNull(progress.paidAtMs),
+    paidAtMs: progress.paidAtMs || 0,
+    elapsedMs: progress.elapsedMs,
+    hoursSincePayment: progress.hoursSincePayment,
+    awaitingLoginShare: Boolean(progress.awaitingLoginShare),
+    urgency: progress.urgency || 'none',
+    needsAttention: Boolean(progress.needsAttention),
+    verificationStartedAt: isoDateOrNull(progress.verificationStartedAtMs),
+    verificationDeadline: isoDateOrNull(progress.verificationDeadlineMs),
+    verificationRemainingMs: progress.verificationRemainingMs || 0,
+    verificationStatus: progress.verificationStatus || 'not_started',
+  };
+}
+
 function accountLinkFields(raw = {}, context = {}) {
   const type = normalizeAccountLinkType(
     raw.listingAccountLinkType ||
@@ -278,6 +314,7 @@ function decorateOrder(docId, raw = {}, context = {}) {
   const status = canonicalOrderStatus(raw.status) || raw.status || '';
   const handoverStage = normalizeHandoverStage({ ...raw, status });
   const handoverStages = buildHandoverStagesView(raw);
+  const progress = handoverProgress({ ...raw, status }, context.nowMs ?? Date.now());
   const linkFields = accountLinkFields(raw, context);
   const buyerProfile = profiles.get(raw.buyerId) || {};
   const sellerProfile = profiles.get(raw.sellerId) || {};
@@ -382,6 +419,9 @@ function decorateOrder(docId, raw = {}, context = {}) {
     handoverStage,
     handoverStageLabel: HANDOVER_STAGE_LABELS[handoverStage] || '',
     handoverStages,
+    handoverProgress: buildHandoverProgressView(progress),
+    handoverUrgency: progress.urgency,
+    needsAttention: progress.needsAttention,
     accountLinkType: linkFields.accountLinkType,
     accountLinkTypeLabel: linkFields.accountLinkTypeLabel,
     linkedElsewhere: linkFields.linkedElsewhere,
@@ -452,7 +492,7 @@ async function loadAllOrders() {
     if (data.sellerId) uids.push(data.sellerId);
   });
   const { profiles, contacts } = await loadUserDirectory(uids);
-  const context = { feePercent, profiles, contacts };
+  const context = { feePercent, profiles, contacts, nowMs: Date.now() };
 
   const orders = ordersSnap.docs.map((doc) => decorateOrder(doc.id, doc.data() || {}, context));
   orders.sort((a, b) => b._createdMs - a._createdMs);
@@ -776,6 +816,15 @@ async function getSoldAccounts(filters = {}) {
     const waitingForCredentials = stage === 'waiting_delivery' && !credentialsSubmitted;
     const handoverStage = normalizeHandoverStage({ ...order, status: orderStatus });
     const handoverStages = buildHandoverStagesView(order);
+    const progress = handoverProgress(
+      {
+        ...order,
+        status: orderStatus,
+        paidAt: order.paidAt || listingData.soldAt || null,
+        createdAt: order.createdAt || listingData.createdAt || null,
+      },
+      nowMs
+    );
     const linkFields = accountLinkFields(order, {
       accountLinkType: listingData.accountLinkType || '',
     });
@@ -840,6 +889,9 @@ async function getSoldAccounts(filters = {}) {
       handoverStage,
       handoverStageLabel: HANDOVER_STAGE_LABELS[handoverStage] || '',
       handoverStages,
+      handoverProgress: buildHandoverProgressView(progress),
+      handoverUrgency: progress.urgency,
+      needsAttention: progress.needsAttention,
       accountLinkType: linkFields.accountLinkType,
       accountLinkTypeLabel: linkFields.accountLinkTypeLabel,
       linkedElsewhere: linkFields.linkedElsewhere,
@@ -922,7 +974,9 @@ async function getOrderById(orderId) {
     getPlatformFeePercent(),
     loadUserDirectory([raw.buyerId, raw.sellerId].filter(Boolean)),
   ]);
-  return stripInternal(decorateOrder(snap.id, raw, { feePercent, profiles, contacts }));
+  return stripInternal(
+    decorateOrder(snap.id, raw, { feePercent, profiles, contacts, nowMs: Date.now() })
+  );
 }
 
 function relativeTime(date) {
@@ -1191,6 +1245,43 @@ async function getOverviewStats() {
     0
   );
 
+  // Orders where the seller tapped "Handover done" and the buyer's 30-minute
+  // check window is still open. Shown at the top of the Overview tab on both
+  // dashboards, most urgent first.
+  const needsAttention = orders
+    .filter((order) => order.needsAttention && order.handoverProgress)
+    .sort(
+      (a, b) =>
+        (a.handoverProgress.verificationRemainingMs || 0) -
+        (b.handoverProgress.verificationRemainingMs || 0)
+    )
+    .map((order) => ({
+      id: order.id,
+      shortId: order.shortId,
+      listingTitle: order.listingTitle,
+      amount: order.amount,
+      status: order.status,
+      statusLabel: order.statusLabel,
+      buyerId: order.buyerId,
+      buyerName: order.buyerName,
+      buyerUsername: order.buyerUsername,
+      buyerPhone: order.buyerPhone,
+      buyerEmail: order.buyerEmail,
+      sellerId: order.sellerId,
+      sellerName: order.sellerName,
+      sellerUsername: order.sellerUsername,
+      sellerPhone: order.sellerPhone,
+      sellerEmail: order.sellerEmail,
+      handoverStage: order.handoverStage,
+      handoverStageLabel: order.handoverStageLabel,
+      handoverStages: order.handoverStages,
+      handoverProgress: order.handoverProgress,
+      verificationStartedAt: order.verificationStartedAt,
+      verificationDeadline: order.verificationDeadline,
+      createdAt: order.createdAt,
+      paidAt: order.paidAt,
+    }));
+
   const activeListings = listingsSnap.docs.filter(
     (doc) => (doc.data() || {}).status === 'active'
   ).length;
@@ -1248,6 +1339,8 @@ async function getOverviewStats() {
     },
     activity,
     analytics,
+    needsAttention,
+    needsAttentionCount: needsAttention.length,
     platformHealth: {
       activeListings,
       totalUsers: usersSnap.size,

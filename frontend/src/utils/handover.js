@@ -175,3 +175,154 @@ export function hasReachedStage(order = {}, stage) {
 export function hasHandoverDone(order = {}) {
   return stageTimestampMs(order, 'handover_done') != null || hasReachedStage(order, 'handover_done');
 }
+
+// Admin handover progress thresholds, mirrored from the backend
+// (backend/src/services/handoverProgress.js):
+//   • orange once 1 hour passes after payment without `seller_shared_login`
+//   • red once 5 hours pass after payment without `seller_shared_login`
+//   • needs attention when `handover_done` has an open 30-minute window
+export const HANDOVER_LOGIN_ALERT_MS = 60 * 60 * 1000;
+export const HANDOVER_LOGIN_OVERDUE_MS = 5 * 60 * 60 * 1000;
+export const VERIFICATION_WINDOW_MS = 30 * 60 * 1000;
+
+const TERMINAL_ORDER_STATUSES = new Set([
+  'refunded',
+  'payment_failed',
+  'cancelled',
+  'expired',
+  'pending_payment',
+]);
+
+const OPTIONAL_STAGES = new Set(['buyer_logged_in', 'buyer_changed_credentials']);
+
+function verificationStartMsOf(order = {}) {
+  const explicit =
+    toMillis(order.verificationStartedAt) ?? toMillis(order.credentialsRevealedAt);
+  if (explicit != null) return explicit;
+  const deadline = toMillis(order.verificationDeadline);
+  return deadline != null ? deadline - VERIFICATION_WINDOW_MS : null;
+}
+
+function verificationDeadlineMsOf(order = {}) {
+  const stored = toMillis(order.verificationDeadline);
+  const started = verificationStartMsOf(order);
+  const derived = started != null ? started + VERIFICATION_WINDOW_MS : null;
+  if (stored == null) return derived;
+  return derived == null ? stored : Math.max(stored, derived);
+}
+
+/** Human elapsed duration, e.g. "just now", "45m", "1h 25m", "2d 3h". */
+export function formatElapsedSince(ms) {
+  if (ms == null || !Number.isFinite(Number(ms))) return '';
+  const totalMinutes = Math.floor(Math.max(0, Number(ms)) / 60000);
+  if (totalMinutes < 1) return 'just now';
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 24) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+/** Human countdown for the remaining inspection window, e.g. "18m 20s". */
+export function formatRemainingTime(ms) {
+  if (ms == null || !Number.isFinite(Number(ms))) return '';
+  const totalSeconds = Math.max(0, Math.ceil(Number(ms) / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return remMinutes ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
+/**
+ * Full handover progress snapshot for one order/account, matching the backend
+ * `handoverProgress()` service. Accepts both order payloads (`status`) and Sold
+ * Accounts payloads (`status: 'sold'` plus `orderStatus`).
+ */
+export function handoverProgressOf(order = {}, nowMs = Date.now()) {
+  const safe = order && typeof order === 'object' ? order : {};
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+
+  // Sold Accounts entries keep the legacy `status: 'sold'` while the real
+  // lifecycle status lives in `orderStatus`; use whichever is canonical.
+  const effective = {
+    ...safe,
+    status: safe.orderStatus || safe.status,
+  };
+  const lifecycleStatus = String(safe.orderStatus || safe.status || '').toLowerCase();
+  const disputeStatus = String(safe.disputeStatus || '').toLowerCase();
+  const disputed =
+    lifecycleStatus === 'disputed' ||
+    safe.disputed === true ||
+    disputeStatus === 'open' ||
+    disputeStatus === 'under_review';
+
+  const stage = normalizeHandoverStage(effective);
+  const stages = HANDOVER_STAGES.map((name) => {
+    const entry =
+      safe.handoverStages && typeof safe.handoverStages === 'object' && safe.handoverStages[name]
+        ? safe.handoverStages[name]
+        : {};
+    const atMs = stageTimestampMs(effective, name);
+    return {
+      stage: name,
+      label: HANDOVER_STAGE_LABELS[name] || name,
+      atMs,
+      reached: atMs != null,
+      optional: OPTIONAL_STAGES.has(name),
+      by: entry.by || '',
+      role: entry.role || '',
+      name: entry.name || '',
+    };
+  });
+
+  const paidAtMs =
+    toMillis(safe.paidAt) ?? toMillis(safe.createdAt) ?? toMillis(safe.soldAt) ?? null;
+  const elapsedMs =
+    paidAtMs != null && Number.isFinite(paidAtMs) ? Math.max(0, now - paidAtMs) : null;
+  const hoursSincePayment =
+    elapsedMs != null ? Math.round((elapsedMs / (60 * 60 * 1000)) * 10) / 10 : null;
+
+  const active =
+    Boolean(order) &&
+    safe.paymentConfirmed !== false &&
+    !TERMINAL_ORDER_STATUSES.has(lifecycleStatus) &&
+    hasReachedStage(effective, 'payment_confirmed');
+  const awaitingLoginShare = active && !hasReachedStage(effective, 'seller_shared_login');
+
+  let urgency = 'none';
+  if (awaitingLoginShare && elapsedMs != null) {
+    if (elapsedMs >= HANDOVER_LOGIN_OVERDUE_MS) urgency = 'red';
+    else if (elapsedMs >= HANDOVER_LOGIN_ALERT_MS) urgency = 'orange';
+  }
+
+  const startedAtMs = verificationStartMsOf(effective);
+  const deadlineMs = verificationDeadlineMsOf(effective);
+  const verificationStatus =
+    deadlineMs == null ? 'not_started' : now >= deadlineMs ? 'expired' : 'active';
+  const verificationRemainingMs = deadlineMs != null ? Math.max(0, deadlineMs - now) : 0;
+  const needsAttention =
+    verificationStatus === 'active' && !disputed && lifecycleStatus !== 'completed';
+
+  return {
+    stage,
+    stageIndex: stageIndex(stage),
+    stages,
+    reachedCount: stages.filter((item) => item.reached).length,
+    paidAtMs,
+    elapsedMs,
+    hoursSincePayment,
+    awaitingLoginShare,
+    urgency,
+    needsAttention,
+    disputed,
+    verificationStartedAtMs: startedAtMs,
+    verificationDeadlineMs: deadlineMs,
+    verificationRemainingMs,
+    verificationStatus,
+  };
+}

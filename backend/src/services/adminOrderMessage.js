@@ -1,11 +1,10 @@
-// Admin -> buyer message on a sold order.
+// Admin -> buyer/seller message on a sold order.
 //
 // Firestore rules only allow the buyer, the seller or the super admin email
 // (isAdmin()) to write to orders/{orderId}/messages. Marketplace admins are
 // authenticated by custom claim and cannot write the chat from the browser, so
 // both dashboards go through this backend helper: it writes the message as
-// eHub Market Support, notifies the buyer in-app and sends a web push. The
-// seller messaging action is a later phase.
+// eHub Market Support, notifies the recipient in-app and sends a web push.
 
 const { admin, adminDb } = require('./firebaseAdmin');
 const { sendPushToUser } = require('./pushService');
@@ -24,6 +23,8 @@ const LEGACY_STATUS_ALIASES = {
   in_transfer: 'credentials_submitted',
   awaiting_admin: 'disputed',
 };
+
+const PARTY_LABELS = { buyer: 'buyer', seller: 'seller' };
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -45,7 +46,9 @@ function shortPreview(value, max = 180) {
   return `${value.slice(0, max - 3).trimEnd()}...`;
 }
 
-async function sendBuyerMessageFromAdmin({ orderId, message, actor = {} } = {}) {
+async function sendPartyMessageFromAdmin({ orderId, message, actor = {}, party = 'buyer' } = {}) {
+  const role = PARTY_LABELS[party] ? party : 'buyer';
+  const roleLabel = PARTY_LABELS[role];
   if (!orderId) throw httpError(400, 'orderId is required');
   const clean = cleanMessage(message);
   if (!clean) throw httpError(400, 'Message is required');
@@ -55,12 +58,13 @@ async function sendBuyerMessageFromAdmin({ orderId, message, actor = {} } = {}) 
   if (!orderSnap.exists) throw httpError(404, 'Order not found');
 
   const order = orderSnap.data() || {};
-  if (!order.buyerId) throw httpError(400, 'Order has no buyer to message');
+  const recipientId = order[`${role}Id`];
+  if (!recipientId) throw httpError(400, `Order has no ${roleLabel} to message`);
 
   const rawStatus = String(order.status || '');
   const orderStatus = canonicalStatus(LEGACY_STATUS_ALIASES[rawStatus] || rawStatus);
   if (!isSoldAccountOrder(order, orderStatus)) {
-    throw httpError(400, 'Buyer messaging is only available for paid orders');
+    throw httpError(400, `${roleLabel[0].toUpperCase()}${roleLabel.slice(1)} messaging is only available for paid orders`);
   }
 
   const createdAt = admin.firestore.FieldValue.serverTimestamp();
@@ -77,8 +81,8 @@ async function sendBuyerMessageFromAdmin({ orderId, message, actor = {} } = {}) 
   // Best effort: the chat message is already saved, so notification/push
   // failures must not make the admin action look failed.
   try {
-    await adminDb.collection('notifications').add({
-      userId: order.buyerId,
+    const payload = {
+      userId: recipientId,
       title: `Message from ${SENDER_DISPLAY_NAME}`,
       message: shortPreview(clean),
       type: 'order',
@@ -86,34 +90,57 @@ async function sendBuyerMessageFromAdmin({ orderId, message, actor = {} } = {}) 
       link: `/orders/${orderId}`,
       read: false,
       createdAt,
-    });
+    };
+    await Promise.allSettled([
+      adminDb.collection('notifications').add(payload),
+      adminDb.collection('users').doc(recipientId).collection('notifications').add({
+        title: payload.title,
+        message: payload.message,
+        type: payload.type,
+        orderId,
+        link: payload.link,
+        read: false,
+        createdAt,
+      }),
+    ]);
   } catch (err) {
-    console.error(`Buyer message notification failed for order ${orderId}:`, err.message);
+    console.error(`${roleLabel} message notification failed for order ${orderId}:`, err.message);
   }
 
   try {
-    await sendPushToUser(order.buyerId, {
+    await sendPushToUser(recipientId, {
       title: `Message from ${SENDER_DISPLAY_NAME}`,
       body: shortPreview(clean, 120),
       url: `/orders/${orderId}`,
     });
   } catch (err) {
-    console.error(`Buyer message push failed for order ${orderId}:`, err.message);
+    console.error(`${roleLabel} message push failed for order ${orderId}:`, err.message);
   }
 
   return {
     success: true,
     orderId,
     messageId: msgRef.id,
-    buyerId: order.buyerId,
+    [`${role}Id`]: recipientId,
+    recipientRole: role,
     senderDisplayName: SENDER_DISPLAY_NAME,
     message: clean,
     createdAt: new Date().toISOString(),
   };
 }
 
+async function sendBuyerMessageFromAdmin(args = {}) {
+  return sendPartyMessageFromAdmin({ ...args, party: 'buyer' });
+}
+
+async function sendSellerMessageFromAdmin(args = {}) {
+  return sendPartyMessageFromAdmin({ ...args, party: 'seller' });
+}
+
 module.exports = {
+  sendPartyMessageFromAdmin,
   sendBuyerMessageFromAdmin,
+  sendSellerMessageFromAdmin,
   cleanMessage,
   MAX_MESSAGE_LENGTH,
   SENDER_DISPLAY_NAME,

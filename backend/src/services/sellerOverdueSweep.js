@@ -1,13 +1,14 @@
 // eHub Kenya — seller overdue login-sharing sweep.
 //
-// Runs the 5-hour reminder and 24-hour escalation for paid orders where the
-// seller has still not shared the login (`awaiting_seller_delivery` and the
-// `seller_shared_login` stage not reached). There is no Cloud Functions
-// deployment in this project, so the sweep runs inside the same Node process as
-// the API:
+// Runs the 1-hour handover reminder, 5-hour overdue reminder and 24-hour
+// escalation for paid orders where the seller has still not shared the login
+// (`awaiting_seller_delivery` and the `seller_shared_login` stage not reached).
+// There is no Cloud Functions deployment in this project, so the sweep runs
+// inside the same Node process as the API:
 //
 //   • once when the backend boots (server.js),
-//   • every 60 minutes afterwards,
+//   • every 15 minutes afterwards (so the 1h reminder and 10-minute buyer
+//     window reminder are timely),
 //   • on demand via POST /api/admin/run-overdue-check.
 //
 // IDEMPOTENCY: the order itself is the guard. The reminder writes
@@ -29,11 +30,12 @@ const {
 const {
   MAX_WARNINGS,
   overdueStage,
+  loginReminderDue,
   nextSellerState,
 } = require('../utils/overduePolicy');
 const logger = require('../utils/logger');
 
-const SWEEP_INTERVAL_MS = 60 * 60 * 1000; // 60 minutes
+const SWEEP_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
 const SWEEP_QUERY_LIMIT = 300;
 
 let sweepTimer = null;
@@ -74,6 +76,41 @@ async function writeSellerNotification({ userId, title, message, orderId }) {
     .forEach((result) => logger.warn(`overdue notification write failed: ${result.reason?.message || result.reason}`));
 }
 
+/** Claim the one-and-only 1h handover reminder for an order. */
+async function claimHandoverReminder(orderRef, nowMs) {
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(orderRef);
+    if (!snap.exists) return null;
+
+    const order = { id: snap.id, ...snap.data() };
+    if (!loginReminderDue(order, nowMs)) return null;
+
+    tx.update(orderRef, {
+      sellerHandoverReminderSentAt: serverTimestamp(),
+      sellerHandoverReminderHours: 1,
+      updatedAt: serverTimestamp(),
+    });
+
+    return { order };
+  });
+}
+
+async function sendHandoverReminderSideEffects(order) {
+  await Promise.allSettled([
+    sendPushToUser(order.sellerId, {
+      title: 'Share the login details now',
+      body: 'The buyer paid over an hour ago and is still waiting for the login. Tap "I have shared the login details" once sent.',
+      url: `/orders/${order.id}`,
+    }),
+    writeSellerNotification({
+      userId: order.sellerId,
+      title: 'Share the login details',
+      message: `Your order for "${order.listingTitle || 'your listing'}" was paid over an hour ago and the login details have not been shared yet. Share them now and tap "I have shared the login details".`,
+      orderId: order.id,
+    }),
+  ]);
+}
+
 /** Claim the one-and-only 5h reminder for an order. */
 async function claimReminder(orderRef, nowMs) {
   return adminDb.runTransaction(async (tx) => {
@@ -92,6 +129,7 @@ async function claimReminder(orderRef, nowMs) {
     tx.update(orderRef, {
       sellerOverdueReminderSentAt: serverTimestamp(),
       sellerOverdueReminderHours: 5,
+      sellerHandoverReminderSentAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
@@ -121,6 +159,7 @@ async function claimFlag(orderRef, nowMs) {
     tx.update(orderRef, {
       sellerOverdueFlaggedAt: serverTimestamp(),
       sellerOverdueHours: 24,
+      sellerHandoverReminderSentAt: serverTimestamp(),
       sellerWarningCount: state.warningCount,
       sellerSuspended: state.suspended,
       updatedAt: serverTimestamp(),
@@ -201,11 +240,12 @@ async function sendFlagSideEffects({ order, warningCount, suspended, newlySuspen
  * One full pass over open orders. Safe to call concurrently: the per-order
  * transactions decide whether each action still applies.
  *
- * @returns {Promise<{scanned:number,reminders:number,flagged:number,suspended:number,skipped:number,failed:number}>}
+ * @returns {Promise<{scanned:number,loginReminders:number,reminders:number,flagged:number,suspended:number,skipped:number,failed:number}>}
  */
 async function runOverdueSellerCheck({ nowMs = Date.now(), limit = SWEEP_QUERY_LIMIT } = {}) {
   const results = {
     scanned: 0,
+    loginReminders: 0,
     reminders: 0,
     flagged: 0,
     suspended: 0,
@@ -224,13 +264,25 @@ async function runOverdueSellerCheck({ nowMs = Date.now(), limit = SWEEP_QUERY_L
   for (const doc of snap.docs) {
     const order = { id: doc.id, ...doc.data() };
     const stage = overdueStage(order, nowMs);
+    const handoverDue = loginReminderDue(order, nowMs);
 
-    if (stage === 'none') {
+    if (stage === 'none' && !handoverDue) {
       results.skipped += 1;
       continue;
     }
 
     try {
+      if (handoverDue && stage === 'none') {
+        const claimed = await claimHandoverReminder(doc.ref, nowMs);
+        if (!claimed) {
+          results.skipped += 1;
+          continue;
+        }
+        results.loginReminders += 1;
+        await sendHandoverReminderSideEffects(claimed.order);
+        continue;
+      }
+
       if (stage === 'reminder') {
         const claimed = await claimReminder(doc.ref, nowMs);
         if (!claimed) {
@@ -262,7 +314,7 @@ async function runOverdueSellerCheck({ nowMs = Date.now(), limit = SWEEP_QUERY_L
 }
 
 /**
- * Boot-time run plus a 60-minute interval. `unref()` keeps the timer from
+ * Boot-time run plus a 15-minute interval. `unref()` keeps the timer from
  * holding the process open during shutdown/tests.
  */
 function startOverdueSellerScheduler() {
@@ -277,8 +329,8 @@ function startOverdueSellerScheduler() {
     try {
       const result = await runOverdueSellerCheck();
       logger.info(
-        `overdue seller sweep: scanned ${result.scanned}, reminders ${result.reminders}, ` +
-        `flagged ${result.flagged}, suspended ${result.suspended}, failed ${result.failed}`
+        `overdue seller sweep: scanned ${result.scanned}, 1h ${result.loginReminders}, ` +
+        `5h ${result.reminders}, flagged ${result.flagged}, suspended ${result.suspended}, failed ${result.failed}`
       );
     } catch (err) {
       logger.error(`overdue seller sweep crashed: ${err.message}`);
