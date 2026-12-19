@@ -1,4 +1,4 @@
-import { onSnapshot, doc, increment, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, increment, runTransaction } from 'firebase/firestore';
 import { db } from './firebase';
 
 // Public platform counters. The backend derives ALL values from source-of-truth
@@ -7,17 +7,18 @@ import { db } from './firebase';
 // totalUsers increment performed when a brand-new user finishes registering.
 const STATS_REF = doc(db, 'stats', 'global');
 
-export const subscribeToStats = (callback) => {
-  return onSnapshot(STATS_REF, (snap) => {
-    const data = snap.exists() ? snap.data() : {};
-    callback({
-      totalAccountsListed: data.totalAccountsListed || 0,
-      totalSalesCompleted: data.totalSalesCompleted || 0,
-      registeredSellers: data.registeredSellers || 0,
-      transactionsProcessed: data.transactionsProcessed || 0,
-      totalUsers: data.totalUsers || 0,
-    });
-  }, (err) => console.warn('Stats subscription error:', err.code));
+const normalizeStats = (data = {}) => ({
+  totalAccountsListed: data.totalAccountsListed || 0,
+  totalSalesCompleted: data.totalSalesCompleted || 0,
+  registeredSellers: data.registeredSellers || 0,
+  transactionsProcessed: data.transactionsProcessed || 0,
+  totalUsers: data.totalUsers || 0,
+});
+
+/** One-time read of the public counters (no long-lived listen stream). */
+export const getStats = async () => {
+  const snap = await getDoc(STATS_REF);
+  return normalizeStats(snap.exists() ? snap.data() : {});
 };
 
 /**

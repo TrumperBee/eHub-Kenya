@@ -14,10 +14,10 @@
     <!-- Primary Meta Tags -->
     <title>eHub Market — Kenya's eFootball Account Marketplace</title>
     <meta name="title" content="eHub Market — Kenya's eFootball Account Marketplace" />
-    <meta name="description" content="Buy and sell verified eFootball accounts securely in Kenya. M-Pesa escrow protects every transaction. Browse top-rated accounts now." />
-    <meta name="keywords" content="eFootball accounts Kenya, buy eFootball account, sell eFootball account, Konami gaming IDs, mobile gaming assets, M-Pesa, eHub Kenya" />
+    <meta name="description" content="Buy and sell eFootball accounts in Kenya. Pay with M-Pesa. Your payment is held in escrow until you confirm the account is yours. Sellers are approved before listing." />
+    <meta name="keywords" content="eFootball accounts Kenya, buy eFootball account, sell eFootball account, Konami gaming IDs, mobile gaming assets, M-Pesa, eHub Market" />
     <meta name="robots" content="index, follow" />
-    <meta name="author" content="eHub Kenya" />
+    <meta name="author" content="eHub Market" />
     <meta name="application-name" content="eHub Market" />
     <link rel="canonical" href="https://www.ehubmarket.me/" />
 
@@ -25,8 +25,8 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="eHub Market" />
     <meta property="og:title" content="eHub Market — Kenya's eFootball Account Marketplace" />
-    <meta property="og:description" content="Buy and sell verified eFootball accounts securely. M-Pesa escrow protects every transaction. Kenya's #1 eFootball marketplace." />
-    <meta property="og:url" content="https://www.ehubmarket.me" />
+    <meta property="og:description" content="Buy and sell eFootball accounts in Kenya. Pay with M-Pesa. Payment is held in escrow until the buyer confirms the account, and sellers are approved before listing." />
+    <meta property="og:url" content="https://www.ehubmarket.me/" />
     <meta property="og:image" content="https://www.ehubmarket.me/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -36,23 +36,44 @@
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="eHub Market — Kenya's eFootball Account Marketplace" />
-    <meta name="twitter:description" content="Buy and sell verified eFootball accounts securely. M-Pesa escrow protects every transaction." />
+    <meta name="twitter:description" content="Buy and sell eFootball accounts in Kenya. Pay with M-Pesa. Payment is held in escrow until you confirm the account is yours." />
     <meta name="twitter:image" content="https://www.ehubmarket.me/og-image.png" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
-    <!-- Structured Data: Organization -->
+    <!-- Structured Data: Organization (shared by the homepage and /about) -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "Organization",
       "name": "eHub Market",
       "alternateName": ["eHub Kenya", "ehubmarket.me"],
-      "url": "https://www.ehubmarket.me/",
+      "url": "https://www.ehubmarket.me",
       "logo": "https://www.ehubmarket.me/logo.png",
-      "description": "Kenya's #1 eFootball account marketplace. Buy and sell verified eFootball accounts securely with M-Pesa escrow."
+      "description": "eHub Market is an eFootball account marketplace in Kenya. Buyers pay by M-Pesa, payment is held in escrow until the buyer confirms the account, and sellers are approved by an admin before listing.",
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "Nairobi",
+        "addressCountry": "KE"
+      },
+      "contactPoint": [
+        {
+          "@type": "ContactPoint",
+          "contactType": "customer support",
+          "email": "ochiengv250@gmail.com",
+          "telephone": "+254713079528",
+          "areaServed": "KE",
+          "availableLanguage": "en"
+        }
+      ],
+      "sameAs": [
+        "https://github.com/TrumperBee",
+        "https://www.linkedin.com/in/trumperbee/",
+        "https://www.instagram.com/ig_link_404._Victor",
+        "https://wa.me/254713079528"
+      ]
     }
     </script>
 
@@ -64,7 +85,7 @@
       "name": "eHub Market",
       "alternateName": ["eHub Kenya", "ehubmarket.me"],
       "url": "https://www.ehubmarket.me",
-      "description": "Kenya's #1 eFootball account marketplace. Buy and sell verified eFootball accounts securely with M-Pesa escrow.",
+      "description": "Kenya's eFootball account marketplace. Pay by M-Pesa with payment held in escrow until you confirm the account.",
       "potentialAction": {
         "@type": "SearchAction",
         "target": {
@@ -78,6 +99,15 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width: 760px; margin: 0 auto; padding: 32px 20px; font-family: Arial, Helvetica, sans-serif; color: #001450; line-height: 1.6;">
+        <h1 style="font-size: 30px; line-height: 1.2; margin: 0 0 12px;">Browse eFootball Accounts in Kenya</h1>
+        <p style="font-size: 16px; margin: 0 0 18px;">Browse eFootball accounts listed by approved sellers in Kenya. Pay with M-Pesa. Your payment is held in escrow until you confirm the account is yours.</p>
+        <p style="font-size: 14px; margin: 0 0 8px;"><a href="/browse" style="color: #003BFF; font-weight: 700;">Browse accounts</a></p>
+        <p style="font-size: 14px; margin: 0 0 8px;"><a href="/how-it-works" style="color: #003BFF; font-weight: 700;">How It Works</a></p>
+        <p style="font-size: 14px; margin: 0;"><a href="/about" style="color: #003BFF; font-weight: 700;">About eHub Market</a></p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

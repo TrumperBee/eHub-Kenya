@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { subscribeToActiveDrops } from '../services/fridayDropsService';
+import { getActiveDrops } from '../services/fridayDropsService';
 import { classifyDrop } from '../utils/fridayUtils';
 
 const FridayDropContext = createContext({ getDropForListing: () => null, approvedDrops: [] });
@@ -7,12 +7,18 @@ const FridayDropContext = createContext({ getDropForListing: () => null, approve
 export function FridayDropProvider({ children }) {
   const [approvedDrops, setApprovedDrops] = useState([]);
 
+  // One-time read: this provider wraps every public page, so it must not keep
+  // a Firestore listen stream open for search engine crawlers.
   useEffect(() => {
-    const unsub = subscribeToActiveDrops(
-      (items) => setApprovedDrops(items),
-      () => {}
-    );
-    return unsub;
+    let active = true;
+    getActiveDrops()
+      .then((items) => {
+        if (active) setApprovedDrops(items);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Returns the most relevant approved drop for a listing within its active/scheduled
@@ -42,6 +48,7 @@ export function FridayDropProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook paired with its provider
 export function useFridayDrop() {
   return useContext(FridayDropContext);
 }

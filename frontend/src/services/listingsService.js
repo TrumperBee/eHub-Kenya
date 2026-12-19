@@ -1,5 +1,5 @@
 import { db } from './firebase';
-import { collection, query, where, orderBy, limit, startAfter, getDocs, getDoc, doc, addDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit, startAfter, getDocs, getDoc, doc, addDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { countOngoingOrders } from './listingDeleteGuard';
 import { getTierFromSalesCount } from '../utils/sellerTier';
 import { BACKEND_URL } from '../utils/constants';
@@ -35,7 +35,11 @@ export const getActiveListings = async (filters = {}) => {
 
   let q = query(listingsRef, ...constraints);
   const snapshot = await getDocs(q);
-  const listings = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+  // Active only; flagged listings stay hidden from public browse even while
+  // their status field is still 'active'.
+  const listings = snapshot.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .filter(l => l.status === 'active' && l.flagged !== true);
   const lastVisible = snapshot.docs[snapshot.docs.length - 1] || null;
 
   let result = listings;

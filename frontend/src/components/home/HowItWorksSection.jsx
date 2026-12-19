@@ -1,9 +1,9 @@
 const steps = [
-  { number: '01', title: 'BROWSE', desc: 'Find your perfect account' },
+  { number: '01', title: 'BROWSE', desc: 'Find an account from an approved seller' },
   { number: '02', title: 'BUY NOW', desc: 'Select and click Buy Now' },
-  { number: '03', title: 'PAY SECURELY', desc: 'Checkout via M-Pesa, escrow protected' },
-  { number: '04', title: 'RECEIVE ACCOUNT', desc: 'Seller sends login details via your order' },
-  { number: '05', title: 'CONFIRM & DONE', desc: 'Verify login, funds released' },
+  { number: '03', title: 'PAY BY M-PESA', desc: 'eHub holds your payment in escrow' },
+  { number: '04', title: 'HANDOVER', desc: 'Seller shares login on WhatsApp' },
+  { number: '05', title: 'CONFIRM', desc: 'Check within 30 minutes, then seller is paid' },
 ];
 
 export default function HowItWorksSection() {

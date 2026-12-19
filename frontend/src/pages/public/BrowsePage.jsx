@@ -1,11 +1,18 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { SlidersHorizontal, Loader, X, Search } from 'lucide-react';
+import { SlidersHorizontal, Loader, RefreshCw, X, Search } from 'lucide-react';
 import { useListings } from '../../hooks/useListings';
 import ListingGrid from '../../components/listings/ListingGrid';
 import ListingFilters, { MobileFilterDrawer } from '../../components/listings/ListingFilters';
 import ContextHint from '../../components/common/ContextHint';
+import Seo from '../../components/common/Seo';
 import { SELLER_TIERS_FILTER } from '../../utils/constants';
+
+const PAGE_TITLE = 'Browse eFootball Accounts in Kenya | eHub Market';
+const PAGE_DESCRIPTION =
+  'Browse eFootball accounts listed by approved sellers in Kenya. Pay with M-Pesa. Your payment is held in escrow until you confirm the account is yours.';
+const INTRO_TEXT =
+  'Browse eFootball accounts listed by approved sellers in Kenya. Pay with M-Pesa. Your payment is held in escrow until you confirm the account is yours.';
 
 export default function BrowsePage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -28,10 +35,23 @@ export default function BrowsePage() {
   const [currentFilters, setCurrentFilters] = useState(filtersFromParams);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep filter controls in sync with the URL query string
     setCurrentFilters(filtersFromParams());
   }, [filtersFromParams]);
 
-  const { listings, loading, hasMore, loadMore, error } = useListings(currentFilters);
+  const {
+    listings,
+    status,
+    hasMore,
+    loadingMore,
+    loadMoreError,
+    loadMore,
+    refetch,
+  } = useListings(currentFilters);
+
+  const isLoading = status === 'loading';
+  const isSuccess = status === 'success';
+  const isError = status === 'error';
 
   const handleFiltersChange = (newFilters) => {
     const params = {};
@@ -97,12 +117,26 @@ export default function BrowsePage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden pt-[68px] pb-20 md:pb-0 min-h-screen" style={{ background: '#F5F5F5' }}>
+      <Seo title={PAGE_TITLE} description={PAGE_DESCRIPTION} path="/browse" />
+
       <div className="section-blue px-4 pt-10 md:pt-[60px] pb-10">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <h1 className="text-3xl sm:text-4xl md:text-[48px] font-heading font-extrabold text-white uppercase tracking-wide break-words">BROWSE ACCOUNTS</h1>
-          <div className="inline-flex items-center self-start px-4 py-2 rounded-full text-sm font-heading font-bold whitespace-nowrap" style={{ background: '#FFFFFF', color: '#003BFF' }}>
-            Showing {listings.length} accounts
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-end justify-between gap-5">
+          <div className="min-w-0">
+            <h1 className="text-3xl sm:text-4xl md:text-[46px] font-heading font-extrabold text-white uppercase tracking-wide break-words">
+              Browse eFootball Accounts in Kenya
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm md:text-base leading-relaxed" style={{ color: 'rgba(255,255,255,0.82)' }}>
+              {INTRO_TEXT}
+            </p>
           </div>
+          {isSuccess && (
+            <div
+              className="inline-flex items-center self-start md:self-auto px-4 py-2 rounded-full text-sm font-heading font-bold whitespace-nowrap"
+              style={{ background: '#FFFFFF', color: '#003BFF' }}
+            >
+              Showing {listings.length} account{listings.length === 1 ? '' : 's'}
+            </div>
+          )}
         </div>
       </div>
 
@@ -162,37 +196,80 @@ export default function BrowsePage() {
 
               <ContextHint className="mb-4" title="How buying works">
                 <ol className="list-decimal list-inside space-y-0.5">
-                  <li><strong>Choose</strong> an account that fits your game.</li>
-                  <li><strong>Pay</strong> securely with M-Pesa, card, or bank.</li>
-                  <li><strong>Confirm</strong> delivery once you can log in.</li>
+                  <li><strong>Choose</strong> an account from an approved seller.</li>
+                  <li><strong>Pay</strong> by M-Pesa. eHub holds the payment in escrow.</li>
+                  <li><strong>Confirm</strong> the account within 30 minutes of handover, then the seller is paid.</li>
                 </ol>
               </ContextHint>
 
-              {error && (
-                <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
-              <ListingGrid
-                listings={listings}
-                loading={loading}
-                emptyMessage="No accounts match your search. Try adjusting your filters."
-                onClearFilters={clearFilters}
-              />
-
-              {hasMore && !loading && (
-                <div className="flex justify-center mt-8">
-                  <button onClick={loadMore} className="btn-blue flex items-center gap-2">
-                    <Loader size={16} />
-                    Load More
+              {isError && (
+                <div
+                  className="rounded-2xl px-5 py-8 text-center bg-white"
+                  style={{ border: '1px solid #FECACA' }}
+                  role="alert"
+                >
+                  <p className="font-heading text-lg font-extrabold" style={{ color: '#B91C1C' }}>
+                    Could not load accounts
+                  </p>
+                  <p className="text-sm mt-1.5" style={{ color: '#6B7280' }}>
+                    The marketplace listings could not be fetched right now. Check your connection and try again.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={refetch}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90"
+                    style={{ background: '#003BFF' }}
+                  >
+                    <RefreshCw size={15} /> Retry
                   </button>
                 </div>
               )}
 
-              {loading && hasMore && (
+              {isLoading && (
+                <ListingGrid
+                  listings={[]}
+                  loading
+                  emptyMessage="No accounts found"
+                />
+              )}
+
+              {isSuccess && (
+                <ListingGrid
+                  listings={listings}
+                  loading={false}
+                  emptyMessage={
+                    hasActiveFilters
+                      ? 'No accounts match your search. Try adjusting your filters.'
+                      : 'No accounts listed yet.'
+                  }
+                  onClearFilters={hasActiveFilters ? clearFilters : undefined}
+                />
+              )}
+
+              {loadMoreError && (
+                <div className="mt-4 rounded-xl bg-white px-4 py-3 text-sm" style={{ border: '1px solid #FECACA', color: '#B91C1C' }}>
+                  Could not load more accounts.{' '}
+                  <button type="button" onClick={loadMore} className="font-bold underline">
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {isSuccess && hasMore && (
                 <div className="flex justify-center mt-8">
-                  <div className="w-8 h-8 border-3 border-transparent border-t-konami-blue rounded-full animate-spin" style={{ borderRightColor: '#003BFF' }} />
+                  <button
+                    type="button"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                    className="btn-blue flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {loadingMore ? (
+                      <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <Loader size={16} />
+                    )}
+                    {loadingMore ? 'Loading...' : 'Load More'}
+                  </button>
                 </div>
               )}
             </div>

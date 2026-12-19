@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { subscribeToStats } from '../../services/statsService';
+import { getStats } from '../../services/statsService';
 
 function useCountUp(target, duration = 2000) {
   const [count, setCount] = useState(0);
@@ -65,11 +65,19 @@ function StatSkeleton() {
 export default function StatsBar() {
   const [stats, setStats] = useState(null);
 
+  // One-time read so the public homepage never holds a Firestore listen stream.
   useEffect(() => {
-    const unsub = subscribeToStats((data) => {
-      setStats(data);
-    });
-    return unsub;
+    let active = true;
+    getStats()
+      .then((data) => {
+        if (active) setStats(data);
+      })
+      .catch((err) => {
+        console.warn('Stats fetch error:', err?.code || err);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const items = stats

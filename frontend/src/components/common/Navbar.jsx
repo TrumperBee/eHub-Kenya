@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Menu, X, Bell, LogOut, Shield, ShoppingBag, User, House, Search, HelpCircle, MessageCircle, Package, Store, Plus, BarChart3, Settings, Clipboard, Users, DoorOpen, ArrowRight, Wallet, CheckCircle, AlertTriangle, Bookmark, Flame, LayoutGrid, Inbox } from 'lucide-react';
+import { Menu, X, Bell, LogOut, Shield, ShoppingBag, User, House, Search, HelpCircle, MessageCircle, Package, Store, Plus, BarChart3, Settings, Clipboard, Users, DoorOpen, ArrowRight, Wallet, CheckCircle, AlertTriangle, Bookmark, Flame, LayoutGrid, Inbox, Info } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { ADMIN_EMAIL, ADMIN_ROUTE } from '../../utils/constants';
@@ -104,6 +104,7 @@ export default function Navbar() {
     { label: 'Friday Drops', path: '/friday-drops' },
     { label: 'How It Works', path: '/how-it-works' },
     { label: 'FAQ', path: '/faq' },
+    { label: 'About', path: '/about' },
   ];
 
   const handleLogout = async () => {
@@ -184,12 +185,12 @@ export default function Navbar() {
           <img src="/logo.png" alt="eFootball Hub Kenya" className="h-10 w-auto" />
         </Link>
 
-        <div className="hidden md:flex items-center gap-5">
+        <div className="hidden md:flex items-center gap-3 lg:gap-4 xl:gap-5">
           {navLinks.map(link => (
             <Link
               key={link.path}
               to={link.path}
-              className="font-heading text-[13px] font-bold uppercase tracking-[0.1em] transition-colors duration-200"
+              className="font-heading text-[11px] lg:text-[13px] font-bold uppercase tracking-[0.06em] lg:tracking-[0.1em] transition-colors duration-200 whitespace-nowrap"
               style={{
                 color: location.pathname === link.path ? '#FFF100' : '#FFFFFF',
               }}
@@ -440,6 +441,7 @@ export default function Navbar() {
         <DrawerNavItem icon={<Flame size={18} />} label="Friday Drops" href="/friday-drops" />
         <DrawerNavItem icon={<HelpCircle size={18} />} label="How It Works" href="/how-it-works" />
         <DrawerNavItem icon={<MessageCircle size={18} />} label="FAQ" href="/faq" />
+        <DrawerNavItem icon={<Info size={18} />} label="About" href="/about" />
         <button
           type="button"
           onClick={() => { closeDrawer(); setFeedbackOpen(true); }}

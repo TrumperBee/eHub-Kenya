@@ -1,10 +1,17 @@
 import {
-  collection, addDoc, updateDoc, deleteDoc, doc, getDoc, getDocs,
+  collection, addDoc, updateDoc, deleteDoc, doc, getDocs,
   query, orderBy, where, limit, onSnapshot, serverTimestamp, arrayUnion, arrayRemove, increment
 } from 'firebase/firestore';
 import { db } from './firebase';
 
 export const COMMENTS_PAGE = 100;
+
+export const fetchComments = async (listingId, pageSize = COMMENTS_PAGE) => {
+  const ref = collection(db, 'listings', listingId, 'comments');
+  const q = query(ref, orderBy('createdAt', 'desc'), limit(pageSize));
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
 
 export const subscribeToComments = (listingId, callback) => {
   const ref = collection(db, 'listings', listingId, 'comments');

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { collection, addDoc, serverTimestamp, doc, onSnapshot } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, doc, getDoc } from 'firebase/firestore';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
@@ -14,6 +14,7 @@ import { getEATDay, getEATYear, getWeekNumber, isDropLive } from './utils/friday
 import Navbar from './components/common/Navbar';
 import Footer from './components/common/Footer';
 import BottomNav from './components/common/BottomNav';
+import NoIndexMeta from './components/common/NoIndexMeta';
 
 import ProtectedRoute from './components/common/ProtectedRoute';
 import SellerRoute from './components/common/SellerRoute';
@@ -24,6 +25,7 @@ import BrowsePage from './pages/public/BrowsePage';
 import ListingDetailPage from './pages/public/ListingDetailPage';
 import HowItWorksPage from './pages/public/HowItWorksPage';
 import FAQPage from './pages/public/FAQPage';
+import AboutPage from './pages/public/AboutPage';
 import LoginPage from './pages/public/LoginPage';
 import RegisterPage from './pages/public/RegisterPage';
 import ForgotPasswordPage from './pages/public/ForgotPasswordPage';
@@ -87,6 +89,26 @@ function PageLayout({ children }) {
   );
 }
 
+/** Private account/seller/admin pages: wrapped in the normal layout plus noindex. */
+function PrivatePageLayout({ children }) {
+  return (
+    <>
+      <NoIndexMeta />
+      <PageLayout>{children}</PageLayout>
+    </>
+  );
+}
+
+/** Private pages that render their own shell (auth/setup/marketplace admin). */
+function NoIndexOnly({ children }) {
+  return (
+    <>
+      <NoIndexMeta />
+      {children}
+    </>
+  );
+}
+
 function AppContent() {
   const { currentUser, userProfile } = useAuth();
   const [maintenanceChecked, setMaintenanceChecked] = useState(false);
@@ -103,39 +125,46 @@ function AppContent() {
     return () => media.removeEventListener?.('change', handleChange);
   }, []);
 
-  // Live maintenance flag. Failures (e.g. a rules change not deployed yet) fail
-  // open so a settings read can never take the marketplace down on its own.
-  // A 3s fallback also fails open if the first snapshot never arrives, so a slow
-  // or blocked connection can never leave the app on a blank screen.
+  // Maintenance flag. Read once with getDoc and polled occasionally instead of
+  // held open with onSnapshot: public pages (especially /browse) should not
+  // keep a long-lived Firestore listen stream open for crawlers. Failures fail
+  // open so a settings read can never take the marketplace down on its own. A
+  // 3s fallback also fails open if the first read never arrives.
   useEffect(() => {
+    let active = true;
+    let intervalId = null;
     const fallback = setTimeout(() => {
+      if (!active) return;
       setMaintenanceChecked(true);
       setMaintenanceEnabled(false);
     }, 3000);
 
-    const settle = () => {
-      clearTimeout(fallback);
-      setMaintenanceChecked(true);
-    };
-
-    const unsub = onSnapshot(
-      doc(db, 'settings', 'maintenanceMode'),
-      (snap) => {
+    const readMaintenance = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'settings', 'maintenanceMode'));
+        if (!active) return;
         const state = normalizeMaintenanceDoc(snap.exists() ? snap.data() : null);
         setMaintenanceEnabled(state.enabled);
         setMaintenanceMessage(state.message);
-        settle();
-      },
-      (err) => {
-        console.error('Maintenance mode subscription error:', err?.code || err);
+      } catch (err) {
+        if (!active) return;
+        console.error('Maintenance mode read error:', err?.code || err);
         setMaintenanceEnabled(false);
-        settle();
+      } finally {
+        if (active) {
+          clearTimeout(fallback);
+          setMaintenanceChecked(true);
+        }
       }
-    );
+    };
+
+    readMaintenance();
+    intervalId = setInterval(readMaintenance, 60000);
 
     return () => {
+      active = false;
       clearTimeout(fallback);
-      unsub();
+      clearInterval(intervalId);
     };
   }, []);
 
@@ -176,7 +205,7 @@ function AppContent() {
       trySend(`drop_alert_${year}_${weekNum}`, {
         userId: currentUser.uid,
         title: 'Friday Drops Are Live!',
-        message: 'This week\u2019s discounts are unlocked. Grab verified accounts at slashed prices before they sell out.',
+        message: 'This week\u2019s discounts are unlocked. Grab discounted accounts before they sell out.',
         type: 'drop',
         link: '/friday-drops',
       });
@@ -242,77 +271,78 @@ function AppContent() {
             <Route path="/listing/:id" element={<PageLayout><ListingDetailPage /></PageLayout>} />
             <Route path="/how-it-works" element={<PageLayout><HowItWorksPage /></PageLayout>} />
             <Route path="/faq" element={<PageLayout><FAQPage /></PageLayout>} />
+            <Route path="/about" element={<PageLayout><AboutPage /></PageLayout>} />
             <Route path="/seller/:sellerId" element={<PageLayout><SellerPublicProfilePage /></PageLayout>} />
             <Route path="/payment-failed" element={<PageLayout><PaymentFailedPage /></PageLayout>} />
             <Route path="/payment-cancelled" element={<PageLayout><PaymentFailedPage /></PageLayout>} />
 
             <Route path="/setup-username" element={
-              <ProtectedRoute><SetupUsernamePage /></ProtectedRoute>
+              <NoIndexOnly><ProtectedRoute><SetupUsernamePage /></ProtectedRoute></NoIndexOnly>
             } />
 
             <Route path="/apply-seller" element={
-              <PageLayout><ProtectedRoute><SellerApplicationPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><SellerApplicationPage /></ProtectedRoute></PrivatePageLayout>
             } />
 
             <Route path="/dashboard" element={
-              <PageLayout><ProtectedRoute><BuyerDashboardPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><BuyerDashboardPage /></ProtectedRoute></PrivatePageLayout>
             } />
             <Route path="/orders" element={
-              <PageLayout><ProtectedRoute><MyOrdersPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><MyOrdersPage /></ProtectedRoute></PrivatePageLayout>
             } />
             <Route path="/orders/:id" element={
-              <PageLayout><ProtectedRoute><OrderDetailPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><OrderDetailPage /></ProtectedRoute></PrivatePageLayout>
             } />
             <Route path="/account" element={
-              <PageLayout><ProtectedRoute><AccountPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><AccountPage /></ProtectedRoute></PrivatePageLayout>
             } />
             <Route path="/inbox" element={
-              <PageLayout><ProtectedRoute><InboxPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><InboxPage /></ProtectedRoute></PrivatePageLayout>
             } />
             <Route path="/saved" element={
-              <PageLayout><ProtectedRoute><SavedListingsPage /></ProtectedRoute></PageLayout>
+              <PrivatePageLayout><ProtectedRoute><SavedListingsPage /></ProtectedRoute></PrivatePageLayout>
             } />
 
             <Route path="/transfer-room" element={
-              <PageLayout><SellerRoute><TransferRoomPage /></SellerRoute></PageLayout>
+              <PrivatePageLayout><SellerRoute><TransferRoomPage /></SellerRoute></PrivatePageLayout>
             } />
             <Route path="/transfer-room/new" element={
-              <PageLayout><SellerRoute><CreateListingPage /></SellerRoute></PageLayout>
+              <PrivatePageLayout><SellerRoute><CreateListingPage /></SellerRoute></PrivatePageLayout>
             } />
             <Route path="/transfer-room/edit/:id" element={
-              <PageLayout><SellerRoute><EditListingPage /></SellerRoute></PageLayout>
+              <PrivatePageLayout><SellerRoute><EditListingPage /></SellerRoute></PrivatePageLayout>
             } />
 
             <Route path={ADMIN_ROUTE} element={
-              <PageLayout><AdminRoute><AdminDashboardPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminDashboardPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/applications`} element={
-              <PageLayout><AdminRoute><AdminApplicationsPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminApplicationsPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/sellers`} element={
-              <PageLayout><AdminRoute><AdminSellersPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminSellersPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/listings`} element={
-              <PageLayout><AdminRoute><AdminListingsPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminListingsPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/orders`} element={
-              <PageLayout><AdminRoute><AdminOrdersPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminOrdersPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/friday-drops`} element={
-              <PageLayout><AdminRoute><AdminFridayDropsPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminFridayDropsPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/users`} element={
-              <PageLayout><AdminRoute><AdminUsersPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminUsersPage /></AdminRoute></PrivatePageLayout>
             } />
             <Route path={`${ADMIN_ROUTE}/disputes`} element={
-              <PageLayout><AdminRoute><AdminDisputesPage /></AdminRoute></PageLayout>
+              <PrivatePageLayout><AdminRoute><AdminDisputesPage /></AdminRoute></PrivatePageLayout>
             } />
 
             <Route path="/marketplace-admin" element={
-              <MAProvider><MALoginPage /></MAProvider>
+              <NoIndexOnly><MAProvider><MALoginPage /></MAProvider></NoIndexOnly>
             } />
             <Route element={
-              <MAProvider><MarketplaceAdminLayout /></MAProvider>
+              <NoIndexOnly><MAProvider><MarketplaceAdminLayout /></MAProvider></NoIndexOnly>
             }>
               <Route path="/marketplace-admin/dashboard" element={<MADashboardPage />} />
               <Route path="/marketplace-admin/dashboard/*" element={<MADashboardPage />} />

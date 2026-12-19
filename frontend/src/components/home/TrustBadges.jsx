@@ -1,10 +1,10 @@
 import { Lock, CreditCard, CheckCircle, Shield } from 'lucide-react';
 
 const badges = [
-  { icon: <CheckCircle size={36} />, title: 'Verified Sellers', desc: 'Every seller is reviewed and approved by eHub admin before listing.' },
-  { icon: <Lock size={36} />, title: 'Escrow Protected', desc: 'Your money is held securely until you confirm the account works.' },
-  { icon: <CreditCard size={36} />, title: 'M-Pesa Payments', desc: 'Pay in seconds with a secure M-Pesa STK Push prompt on your phone.' },
-  { icon: <Shield size={36} />, title: 'ZetuPay Secured', desc: 'Payments are processed and protected by ZetuPay.' },
+  { icon: <CheckCircle size={36} />, title: 'Approved Sellers', desc: 'Sellers apply and are approved by eHub admin before they can list.' },
+  { icon: <Lock size={36} />, title: 'Escrow Held', desc: 'eHub holds your payment until you confirm the account or the 30-minute check window ends.' },
+  { icon: <CreditCard size={36} />, title: 'M-Pesa Payments', desc: 'Pay the listed price with an M-Pesa STK Push prompt on your phone.' },
+  { icon: <Shield size={36} />, title: 'ZetuPay Checkout', desc: 'M-Pesa payments are processed through ZetuPay.' },
 ];
 
 export default function TrustBadges() {

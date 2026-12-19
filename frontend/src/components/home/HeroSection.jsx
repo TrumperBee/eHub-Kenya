@@ -32,7 +32,7 @@ export default function HeroSection() {
 
         <div className="inline-flex items-center gap-2 rounded-full px-5 py-2 mb-6" style={{ background: 'rgba(255,241,0,0.1)', border: '1px solid rgba(255,241,0,0.4)' }}>
           <span className="font-heading font-bold text-[#FFF100] text-xs uppercase tracking-widest">
-            Kenya's Trusted eFootball Marketplace
+            Kenya's eFootball Account Marketplace
           </span>
         </div>
 
@@ -46,7 +46,7 @@ export default function HeroSection() {
 
         <div className="mt-6 max-w-[520px] mx-auto">
           <p className="text-[15px] md:text-[18px] leading-relaxed" style={{ color: 'rgba(255,255,255,0.75)' }}>
-            M-Pesa STK Push payments. Escrow protected. Verified sellers. No scams. No stress. Just football.
+            M-Pesa STK Push payments. eHub holds your payment in escrow until you confirm the account. Sellers are approved before listing.
           </p>
         </div>
 
@@ -59,7 +59,7 @@ export default function HeroSection() {
           {[
             <><Smartphone size={14} /> M-PESA NATIVE</>,
             <><Lock size={14} /> ESCROW PROTECTED</>,
-            <><CheckCircle size={14} /> VERIFIED SELLERS</>,
+            <><CheckCircle size={14} /> APPROVED SELLERS</>,
           ].map((item, i) => (
             <div key={i} className="flex items-center gap-2">
               <span className="font-heading text-[13px] font-bold uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.6)' }}>

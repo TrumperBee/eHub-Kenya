@@ -5,13 +5,19 @@ import FridayDropsTeaser from '../../components/home/FridayDropsTeaser';
 import FeaturedListings from '../../components/home/FeaturedListings';
 import HowItWorksSection from '../../components/home/HowItWorksSection';
 import TrustBadges from '../../components/home/TrustBadges';
+import Seo from '../../components/common/Seo';
+
+const PAGE_TITLE = "eHub Market — Kenya's eFootball Account Marketplace";
+const PAGE_DESCRIPTION =
+  'Buy and sell eFootball accounts in Kenya. Pay with M-Pesa. Your payment is held in escrow until you confirm the account is yours. Sellers are approved before listing.';
 
 export default function HomePage() {
   return (
     <div className="w-full max-w-screen overflow-x-hidden animate-fade-in">
+      <Seo title={PAGE_TITLE} description={PAGE_DESCRIPTION} path="/" />
       <div className="w-full bg-[#FFF100] py-2 px-4 text-center">
         <p className="font-heading font-bold text-[#111111] text-[11px] sm:text-xs uppercase tracking-wide sm:tracking-widest">
-          Kenya's First Dedicated eFootball Account Marketplace - Buy and Sell Safely with Escrow
+          eFootball Account Marketplace in Kenya - Buy and Sell with M-Pesa Escrow
         </p>
       </div>
       <HeroSection />
@@ -45,7 +51,7 @@ export default function HomePage() {
             READY TO FIND YOUR DREAM SQUAD?
           </h2>
           <p className="text-white/70 text-lg mb-8">
-            Browse hundreds of verified eFootball accounts
+            Browse eFootball accounts from approved sellers
           </p>
           <Link to="/browse" className="btn-primary text-base !px-12 !py-5">
             Browse All Accounts

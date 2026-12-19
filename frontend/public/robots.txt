@@ -1,11 +1,56 @@
+# eHub Market robots.txt
+# Public marketplace pages are open to search and AI crawlers.
+# Private account, seller and admin routes are blocked.
+
 User-agent: *
 Allow: /
-Disallow: /hub-command-af29x
-Disallow: /hub-command-af29x/
+Allow: /browse
+Allow: /about
+Allow: /faq
+Allow: /how-it-works
+Allow: /listing/
+Allow: /friday-drops
+Allow: /seller/
 Disallow: /account
 Disallow: /orders
 Disallow: /transfer-room
+Disallow: /dashboard
+Disallow: /apply-seller
+Disallow: /inbox
 Disallow: /saved
 Disallow: /setup-username
+Disallow: /hub-command-af29x
+Disallow: /marketplace-admin
+Disallow: /api/
+Disallow: /payment-failed
+Disallow: /payment-cancelled
+
+# Search and AI crawlers: same public pages allowed, private routes blocked.
+User-agent: Googlebot
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: PerplexityBot
+User-agent: Google-Extended
+Allow: /
+Allow: /browse
+Allow: /about
+Allow: /faq
+Allow: /how-it-works
+Allow: /listing/
+Allow: /friday-drops
+Allow: /seller/
+Disallow: /account
+Disallow: /orders
+Disallow: /transfer-room
+Disallow: /dashboard
+Disallow: /apply-seller
+Disallow: /inbox
+Disallow: /saved
+Disallow: /setup-username
+Disallow: /hub-command-af29x
+Disallow: /marketplace-admin
+Disallow: /api/
+Disallow: /payment-failed
+Disallow: /payment-cancelled
 
 Sitemap: https://www.ehubmarket.me/sitemap.xml

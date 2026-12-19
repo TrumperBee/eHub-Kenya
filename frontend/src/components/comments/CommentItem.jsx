@@ -38,7 +38,7 @@ const renderContent = (text, mentionColor) => {
 
 export default function CommentItem({
   comment, listingId, currentUser, sellerId,
-  onReply, isStart, isEnd, onScrollToComment,
+  onReply, onChanged, isStart, isEnd, onScrollToComment,
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(comment.content);
@@ -56,7 +56,8 @@ export default function CommentItem({
     }
     try {
       await toggleLike(listingId, comment.id, currentUser.uid, isLiked);
-    } catch (err) {
+      await onChanged?.();
+    } catch {
       toast.error('Failed to like message');
     }
   };
@@ -65,8 +66,9 @@ export default function CommentItem({
     setShowDeleteModal(false);
     try {
       await deleteComment(listingId, comment.id);
+      await onChanged?.();
       toast.success('Message deleted');
-    } catch (err) {
+    } catch {
       toast.error('Failed to delete message');
     }
   };
@@ -81,9 +83,10 @@ export default function CommentItem({
         newMentions.push(match[1].toLowerCase());
       }
       await editComment(listingId, comment.id, editContent.trim(), newMentions);
+      await onChanged?.();
       setIsEditing(false);
       toast.success('Message updated');
-    } catch (err) {
+    } catch {
       toast.error('Failed to update message');
     }
   };

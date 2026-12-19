@@ -98,7 +98,7 @@ export default function DropCard({ drop, onView }) {
             textClassName="text-[9px]"
           />
           <span className="font-heading font-bold text-xs uppercase tracking-wide" style={{ color: '#003BFF' }}>
-            {drop.sellerName || 'Verified Seller'}
+            {drop.sellerName || 'Approved Seller'}
           </span>
           <ExternalLink size={11} style={{ color: 'rgba(0,59,255,0.6)' }} />
         </Link>

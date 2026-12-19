@@ -23,6 +23,8 @@ import BuyNowButton from '../../components/checkout/BuyNowButton';
 import SaveButton from '../../components/listings/SaveButton';
 import SafeImage from '../../components/common/SafeImage';
 import Avatar from '../../components/common/Avatar';
+import Seo from '../../components/common/Seo';
+import NoIndexMeta from '../../components/common/NoIndexMeta';
 import CommentSection from '../../components/comments/CommentSection';
 import { toggleSaveListing, subscribeSavedListingIds } from '../../services/savedListingsService';
 import { ChevronDown, ChevronUp, Shield, Star, Circle, ChevronRight, Flame, ShoppingBag, Copy, Check } from 'lucide-react';
@@ -61,6 +63,7 @@ export default function ListingDetailPage() {
 
   useEffect(() => {
     if (!id) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset before the one-time listing fetch
     setLoading(true);
     Promise.all([
       getListingById(id),
@@ -71,7 +74,6 @@ export default function ListingDetailPage() {
       setLoading(false);
       if (listingData) {
         incrementViewCount(id).catch(() => {});
-        document.title = `${listingData.title} - eFootball Hub Kenya`;
         if (listingData.sellerId) {
           getDoc(doc(db, 'users', listingData.sellerId))
             .then((sellerSnap) => {
@@ -91,12 +93,16 @@ export default function ListingDetailPage() {
         }
       }
     });
-    return () => { document.title = 'eFootball Hub Kenya - Buy & Sell eFootball Accounts Safely'; };
   }, [id]);
 
   if (loading) {
     return (
       <div className="w-full max-w-screen overflow-x-hidden pt-[68px] pb-20 md:pb-0 min-h-screen bg-konami-light-gray animate-fade-in">
+        <Seo
+          title="eFootball Account Listing | eHub Market"
+          description="View an eFootball account listed by an approved seller in Kenya on eHub Market. Pay by M-Pesa with payment held in escrow."
+          path={`/listing/${id}`}
+        />
         <div className="max-w-7xl mx-auto px-4 py-6 animate-pulse">
           <div className="h-4 w-52 bg-konami-mid-gray rounded mb-6" />
           <div className="flex flex-col lg:flex-row gap-8">
@@ -113,6 +119,12 @@ export default function ListingDetailPage() {
   if (!listing) {
     return (
       <div className="pt-[68px] min-h-screen bg-konami-light-gray flex items-center justify-center px-4">
+        <Seo
+          title="Listing Not Found | eHub Market"
+          description="This eFootball account listing is no longer available on eHub Market."
+          path={`/listing/${id}`}
+        />
+        <NoIndexMeta />
         <div className="card p-8 max-w-md w-full text-center">
           <ShoppingBag size={36} className="mx-auto mb-3 text-konami-text-muted" />
           <p className="font-heading font-bold uppercase text-konami-text mb-2">Listing not found</p>
@@ -173,8 +185,17 @@ export default function ListingDetailPage() {
     'Check the account and tap "Confirm, all good" within 30 minutes to release payment',
   ];
 
+  const listingSeoTitle = `${listing.title} — KES ${Number(effectivePrice || 0).toLocaleString('en-KE')} | eHub Market`;
+  const listingSeoDescription = `Buy this ${listing.tier ? `${listing.tier} ` : ''}eFootball account on eHub Market for KES ${Number(effectivePrice || 0).toLocaleString('en-KE')}. Pay by M-Pesa. Payment is held in escrow until you confirm the account.`;
+
   return (
     <div className="w-full max-w-screen overflow-x-hidden pt-[68px] pb-20 md:pb-0 min-h-screen animate-fade-in" style={{ background: '#F5F5F5' }}>
+      <Seo
+        title={listingSeoTitle}
+        description={listingSeoDescription}
+        path={`/listing/${listing.id || id}`}
+      />
+      {isUnavailable && <NoIndexMeta />}
       {isUnavailable && (
         <div className="py-3" style={{ background: '#C8102E' }}>
           <div className="max-w-7xl mx-auto px-4 flex items-center justify-between">
@@ -274,7 +295,7 @@ export default function ListingDetailPage() {
                 {sellerVerified && (
                   <span className="ml-2 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-heading font-bold uppercase tracking-wider" style={{ color: '#003BFF', border: '1px solid #003BFF', background: 'rgba(0,59,255,0.08)' }}>
                     <Shield size={10} className="fill-current" />
-                    VERIFIED SELLER
+                    APPROVED SELLER
                   </span>
                 )}
               </div>

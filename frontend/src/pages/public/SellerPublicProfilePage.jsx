@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { doc, getDoc, collection, query, where, orderBy, getDocs, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, orderBy, getDocs } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/formatters';
@@ -10,7 +10,15 @@ import ListingCard from '../../components/listings/ListingCard';
 import Avatar from '../../components/common/Avatar';
 import ReviewCard from '../../components/reviews/ReviewCard';
 import ReviewForm from '../../components/reviews/ReviewForm';
+import Seo from '../../components/common/Seo';
+import NoIndexMeta from '../../components/common/NoIndexMeta';
 import { Star, ShieldCheck, Star as StarIcon } from 'lucide-react';
+
+const fetchSellerReviews = async (sellerId) => {
+  const q = query(collection(db, 'users', sellerId, 'reviews'), orderBy('createdAt', 'desc'));
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
 
 export default function SellerPublicProfilePage() {
   const { sellerId } = useParams();
@@ -23,6 +31,7 @@ export default function SellerPublicProfilePage() {
 
   useEffect(() => {
     if (!sellerId) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset before the one-time seller fetch
     setLoading(true);
 
     const fetchSeller = getDoc(doc(db, 'users', sellerId));
@@ -46,22 +55,31 @@ export default function SellerPublicProfilePage() {
     });
   }, [sellerId]);
 
+  // One-time getDocs read (no onSnapshot) for crawler-friendly public pages.
   useEffect(() => {
-    if (!sellerId) return;
-    const reviewsRef = collection(db, 'users', sellerId, 'reviews');
-    const q = query(reviewsRef, orderBy('createdAt', 'desc'));
-    const unsub = onSnapshot(q, snap => {
-      setReviews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, err => {
-      console.warn('Reviews subscription error:', err.code);
-      setReviews([]);
-    });
-    return unsub;
+    if (!sellerId) return undefined;
+    let active = true;
+    fetchSellerReviews(sellerId)
+      .then((items) => {
+        if (active) setReviews(items);
+      })
+      .catch((err) => {
+        console.warn('Reviews fetch error:', err?.code || err);
+        if (active) setReviews([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [sellerId]);
 
   if (loading) {
     return (
       <div className="w-full max-w-screen overflow-x-hidden pt-[68px] pb-20 md:pb-0 min-h-screen bg-[#F5F5F5] animate-fade-in">
+        <Seo
+          title="Seller Profile | eHub Market"
+          description="View an approved eFootball account seller on eHub Market in Kenya."
+          path={`/seller/${sellerId}`}
+        />
         <div className="max-w-5xl mx-auto px-4 py-6 space-y-6 animate-pulse">
           <div className="h-4 w-40 bg-konami-mid-gray rounded" />
           <div className="h-36 bg-white/10 rounded-2xl border border-konami-mid-gray" />
@@ -73,6 +91,12 @@ export default function SellerPublicProfilePage() {
   if (!seller) {
     return (
       <div className="pt-[68px] min-h-screen bg-[#F5F5F5] flex items-center justify-center px-4">
+        <Seo
+          title="Seller Not Found | eHub Market"
+          description="This seller profile is not available on eHub Market."
+          path={`/seller/${sellerId}`}
+        />
+        <NoIndexMeta />
         <p className="text-[#6B7280]">Seller not found.</p>
       </div>
     );
@@ -84,10 +108,19 @@ export default function SellerPublicProfilePage() {
 
   const handleReviewSuccess = () => {
     setShowReviewModal(false);
+    if (!sellerId) return;
+    fetchSellerReviews(sellerId)
+      .then(setReviews)
+      .catch(() => {});
   };
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden pt-[68px] pb-20 md:pb-0 min-h-screen bg-[#F5F5F5] animate-fade-in">
+      <Seo
+        title={`${seller.sellerDisplayName || seller.displayName || 'Seller'} | eFootball Account Seller | eHub Market`}
+        description={`View ${seller.sellerDisplayName || seller.displayName || 'this seller'}'s approved eFootball account listings and reviews on eHub Market in Kenya. Pay by M-Pesa with payment held in escrow.`}
+        path={`/seller/${sellerId}`}
+      />
       <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         <div className="text-sm mb-4" style={{ color: '#6B7280' }}>
           <Link to="/" className="hover:underline" style={{ color: '#003BFF' }}>Home</Link>
@@ -114,7 +147,7 @@ export default function SellerPublicProfilePage() {
                   <span className="inline-flex items-center gap-1 text-xs font-heading font-bold text-white px-2.5 py-0.5 rounded-full"
                     style={{ background: '#10B981' }}>
                     <ShieldCheck size={12} />
-                    Verified Seller
+                    Approved Seller
                   </span>
                 )}
               </div>
@@ -175,7 +208,7 @@ export default function SellerPublicProfilePage() {
                 What Buyers Say
               </h2>
               <p className="text-sm" style={{ color: '#6B7280' }}>
-                {reviews.length} verified {reviews.length === 1 ? 'review' : 'reviews'}
+                {reviews.length} {reviews.length === 1 ? 'review' : 'reviews'}
               </p>
             </div>
             {!currentUser && (

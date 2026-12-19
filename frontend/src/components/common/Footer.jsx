@@ -17,15 +17,16 @@ const LINK_GROUPS = [
     links: [
       { label: 'How It Works', path: '/how-it-works' },
       { label: 'FAQ', path: '/faq' },
+      { label: 'About eHub Market', path: '/about' },
       { label: 'My Orders', path: '/orders' },
     ],
   },
   {
     title: 'Trust & Safety',
     links: [
-      { label: 'Escrow Protection', path: '/how-it-works' },
-      { label: 'Verified Sellers', path: '/browse' },
-      { label: 'M-Pesa Payments', path: '/how-it-works' },
+      { label: 'How Escrow Works', path: '/how-it-works' },
+      { label: 'Seller Approval', path: '/about' },
+      { label: 'M-Pesa Payments', path: '/faq' },
     ],
   },
 ];
@@ -109,15 +110,16 @@ export default function Footer() {
           <div className="sm:col-span-2">
             <img src="/logo.png" alt="eHub Market" className="h-12 w-auto max-w-full mb-4 mx-auto sm:mx-0" />
             <p className="font-heading text-sm md:text-base font-bold uppercase tracking-wide text-[#FFF100]">
-              Kenya's #1 eFootball Account Marketplace
+              eFootball Account Marketplace in Kenya
             </p>
             <p className="text-sm leading-relaxed text-white/70 mt-3 max-w-sm mx-auto sm:mx-0">
-              eHub Market is Kenya's first verified eFootball account marketplace. Every sale is
-              protected by escrow and verified sellers.
+              eHub Market is an eFootball account marketplace in Kenya. Buyers pay by M-Pesa, payment
+              is held in escrow until the buyer confirms the account, and sellers are approved before
+              listing.
             </p>
             <div className="flex flex-wrap gap-x-4 gap-y-2 mt-5 text-xs text-white/70 justify-center sm:justify-start">
-              <span className="inline-flex items-center gap-1.5"><Shield size={13} className="text-[#FFF100]" /> Escrow Protected</span>
-              <span className="inline-flex items-center gap-1.5"><CheckCircle size={13} className="text-[#FFF100]" /> Verified Sellers</span>
+              <span className="inline-flex items-center gap-1.5"><Shield size={13} className="text-[#FFF100]" /> Escrow Held</span>
+              <span className="inline-flex items-center gap-1.5"><CheckCircle size={13} className="text-[#FFF100]" /> Approved Sellers</span>
               <span className="inline-flex items-center gap-1.5"><Wallet size={13} className="text-[#FFF100]" /> M-Pesa Payments</span>
             </div>
           </div>
@@ -184,7 +186,7 @@ export default function Footer() {
               className="mt-5 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white/80 hover:text-white hover:bg-white/10 transition-colors"
               style={{ border: '1px solid rgba(255,255,255,0.3)' }}
             >
-              💬 Send Feedback
+              Send Feedback
             </button>
           </div>
         </div>

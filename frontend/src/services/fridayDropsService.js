@@ -24,6 +24,18 @@ export const submitDrop = async (data) => {
 
 const mapSnap = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
+/**
+ * One-time read of approved drops. Used by public pages (home, browse cards
+ * and the Friday Drops page) so crawlers never wait on a long-lived listen
+ * stream. Admin/seller realtime views keep using subscribeToAllDrops /
+ * subscribeToSellerDrops.
+ */
+export const getActiveDrops = async () => {
+  const q = query(dropsRef, where('status', '==', 'approved'));
+  const snap = await getDocs(q);
+  return mapSnap(snap);
+};
+
 export const subscribeToActiveDrops = (callback, onError) => {
   const q = query(dropsRef, where('status', '==', 'approved'));
   return onSnapshot(q, (snap) => callback(mapSnap(snap)), (err) => onError && onError(err));

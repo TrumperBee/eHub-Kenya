@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { sendNotificationSafe } from '../../services/notificationService';
 import {
-  subscribeToComments, fetchOlderComments, postComment, COMMENTS_PAGE
+  fetchComments, fetchOlderComments, postComment, COMMENTS_PAGE
 } from '../../services/commentsService';
 import CommentInput from './CommentInput';
 import CommentItem from './CommentItem';
@@ -57,17 +57,39 @@ export default function CommentSection({ listingId, sellerId }) {
   const firstScrollRef = useRef(true);
   const pendingScrollH = useRef(0);
 
-  const display = [...older, ...live];
+  const display = useMemo(() => [...older, ...live], [older, live]);
 
-  useEffect(() => {
+  const refreshComments = useCallback(async () => {
     if (!listingId) return;
-    setLoading(true);
-    const unsub = subscribeToComments(listingId, (data) => {
+    try {
+      const data = await fetchComments(listingId);
       setLive([...data].reverse());
       setHasMoreOlder(data.length >= COMMENTS_PAGE);
-      setLoading(false);
-    });
-    return unsub;
+    } catch {
+      // Keep the current thread if a refresh fails.
+    }
+  }, [listingId]);
+
+  // One-time getDocs read (no onSnapshot) so crawlers on the public listing
+  // page never wait on a long-lived Firestore listen stream.
+  useEffect(() => {
+    if (!listingId) return undefined;
+    let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading before the one-time fetch
+    setLoading(true);
+    fetchComments(listingId)
+      .then((data) => {
+        if (!active) return;
+        setLive([...data].reverse());
+        setHasMoreOlder(data.length >= COMMENTS_PAGE);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [listingId]);
 
   const scrollToBottom = (smooth = false) => {
@@ -91,6 +113,7 @@ export default function CommentSection({ listingId, sellerId }) {
     if (atBottom || weSent) {
       scrollToBottom(true);
     } else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- unread-message counter tracks newly arrived comments
       setNewCount(n => n + 1);
     }
   }, [display, atBottom, currentUser?.uid]);
@@ -128,7 +151,7 @@ export default function CommentSection({ listingId, sellerId }) {
       if (ordered.length < COMMENTS_PAGE) setHasMoreOlder(false);
       pendingScrollH.current = prevH;
       setOlder(prev => [...ordered, ...prev]);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load earlier messages');
     } finally {
       setLoadingOlder(false);
@@ -168,6 +191,7 @@ export default function CommentSection({ listingId, sellerId }) {
         parentId: replyTarget?.id || null,
         replyTo,
       });
+      await refreshComments();
       setReplyingTo(null);
       toast.success(replyTarget ? 'Reply sent' : 'Message sent');
 
@@ -231,6 +255,7 @@ export default function CommentSection({ listingId, sellerId }) {
         currentUser={currentUser}
         sellerId={sellerId}
         onReply={setReplyingTo}
+        onChanged={refreshComments}
         isStart={isStart}
         isEnd={isEnd}
         onScrollToComment={scrollToComment}

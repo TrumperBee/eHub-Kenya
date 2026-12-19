@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Flame, ShieldCheck, BadgePercent, Users, CalendarDays, Zap } from 'lucide-react';
-import { subscribeToActiveDrops, incrementDropViews } from '../../services/fridayDropsService';
+import { getActiveDrops, incrementDropViews } from '../../services/fridayDropsService';
 import { getListingById } from '../../services/listingsService';
 import { getCurrentDropWeek, formatFridayLabel } from '../../utils/fridayUtils';
 import { useAuth } from '../../context/AuthContext';
 import DropCard from '../../components/drops/DropCard';
 import CountdownTimer from '../../components/drops/CountdownTimer';
+import Seo from '../../components/common/Seo';
 
 const AVAILABLE_STATUSES = ['active'];
 
@@ -16,11 +17,16 @@ export default function FridayDropsPage() {
   const [loading, setLoading] = useState(true);
   const [live, setLive] = useState(false);
 
+  // One-time getDocs read (no onSnapshot) so crawlers get the rendered page
+  // instead of waiting on a long-lived Firestore listen stream.
   useEffect(() => {
-    const unsub = subscribeToActiveDrops(
-      (items) => {
+    let active = true;
+
+    const loadDrops = async () => {
+      try {
+        const items = await getActiveDrops();
         // Enrich with live listing status so drops for reserved/sold accounts disappear.
-        Promise.all(
+        const enriched = await Promise.all(
           items.map(async (drop) => {
             let listed = true;
             if (drop.listingId) {
@@ -33,22 +39,28 @@ export default function FridayDropsPage() {
             }
             return { ...drop, __listed: listed };
           })
-        ).then((enriched) => {
-          setDrops(
-            enriched
-              .filter((d) => d.__listed)
-              .map((d) => {
-                const drop = { ...d };
-                delete drop.__listed;
-                return drop;
-              })
-          );
-          setLoading(false);
-        });
-      },
-      () => setLoading(false)
-    );
-    return unsub;
+        );
+        if (!active) return;
+        setDrops(
+          enriched
+            .filter((d) => d.__listed)
+            .map((d) => {
+              const drop = { ...d };
+              delete drop.__listed;
+              return drop;
+            })
+        );
+      } catch {
+        // keep loading false; the page shows its empty state
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    loadDrops();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const week = getCurrentDropWeek();
@@ -58,6 +70,11 @@ export default function FridayDropsPage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden pb-20 md:pb-0 animate-fade-in">
+      <Seo
+        title="Friday Drops | Discounted eFootball Accounts | eHub Market"
+        description="Weekly Friday Drops on eHub Market: discounted eFootball accounts from approved sellers in Kenya, available every Friday from 12:00 AM EAT."
+        path="/friday-drops"
+      />
       <section className="relative overflow-hidden" style={{ background: 'linear-gradient(135deg, #001E7A 0%, #003BFF 100%)' }}>
         <div className="max-w-7xl mx-auto px-4 py-14 md:py-20 text-center">
           <p className="inline-flex items-center gap-2 font-heading text-xs font-bold uppercase tracking-[0.3em] px-4 py-1.5 rounded-full mb-4"
@@ -82,7 +99,7 @@ export default function FridayDropsPage() {
               <BadgePercent size={16} /> Up to 50% OFF
             </span>
             <span className="inline-flex items-center gap-1.5 text-sm" style={{ color: '#FFF100' }}>
-              <ShieldCheck size={16} /> Verified Sellers Only
+              <ShieldCheck size={16} /> Approved Sellers Only
             </span>
             <span className="inline-flex items-center gap-1.5 text-sm" style={{ color: '#FFF100' }}>
               <CalendarDays size={16} /> {formatFridayLabel(week.fridayISO)}
@@ -138,8 +155,8 @@ export default function FridayDropsPage() {
           <div className="grid md:grid-cols-3 gap-6">
             {[
               { icon: <BadgePercent size={28} />, title: 'Deals Go Live Friday', text: 'At 12:00 AM EAT every Friday, approved deals unlock marketplace-wide for 24 hours.' },
-              { icon: <Users size={28} />, title: 'Verified Sellers Only', text: 'Every drop is submitted by an approved seller and reviewed by our team.' },
-              { icon: <ShieldCheck size={28} />, title: 'Protected by eHub Hub', text: 'Checkout is secured end-to-end with M-Pesa STK Push and our buyer protection.' },
+              { icon: <Users size={28} />, title: 'Approved Sellers Only', text: 'Every drop is submitted by an approved seller and reviewed by our team.' },
+              { icon: <ShieldCheck size={28} />, title: 'M-Pesa Escrow', text: 'Pay by M-Pesa STK Push. eHub holds the payment until you confirm the account or the 30-minute check window ends.' },
             ].map((step, i) => (
               <div key={i} className="rounded-2xl p-6 text-center" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)' }}>
                 <div className="w-14 h-14 mx-auto mb-4 rounded-2xl flex items-center justify-center" style={{ background: '#FFF100', color: '#111111' }}>

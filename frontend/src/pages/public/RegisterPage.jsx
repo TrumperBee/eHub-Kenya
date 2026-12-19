@@ -183,7 +183,7 @@ export default function RegisterPage() {
         <div className="absolute inset-0 bg-gradient-to-b from-[#003BFF]/90 to-[#001E7A]/95" />
         <div className="relative z-10 text-center md:text-left max-w-md">
           <img src="/logo.png" alt="eFootball Hub Kenya" className="h-16 w-auto mb-4 mx-auto md:mx-0" />
-          <p className="text-white/80 text-sm mb-8">Join the #1 marketplace for verified eFootball accounts in Kenya.</p>
+          <p className="text-white/80 text-sm mb-8">Join the eFootball account marketplace for approved sellers in Kenya.</p>
           <div className="space-y-4">
             {[
               { icon: <Lock size={18} />, text: 'Secure M-Pesa payments' },
