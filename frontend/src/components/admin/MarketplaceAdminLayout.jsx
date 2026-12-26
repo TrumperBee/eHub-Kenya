@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { id: 'sold-accounts', label: 'Sold Accounts', icon: 'receipt', href: `${DASHBOARD_ROOT}/sold-accounts` },
   { id: 'payouts', label: 'Payouts', icon: 'wallet', href: `${DASHBOARD_ROOT}/payouts` },
   { id: 'listings', label: 'Listings', icon: 'package', href: `${DASHBOARD_ROOT}/listings` },
+  { id: 'campaigns', label: 'Bulk Email', icon: 'mail', href: `${DASHBOARD_ROOT}/campaigns` },
 ];
 
 const NOTIFICATION_META = {

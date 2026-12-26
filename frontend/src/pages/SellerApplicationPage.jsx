@@ -179,7 +179,7 @@ export default function SellerApplicationPage() {
                 className="mt-1 accent-konami-blue"
               />
               <span className="text-sm text-konami-text-muted">
-                I agree to deliver accounts within 24 hours and not to scam buyers
+                I agree to share the login details with the buyer within 5 hours of payment and not to scam buyers
               </span>
             </label>
 

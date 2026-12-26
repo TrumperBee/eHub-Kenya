@@ -36,6 +36,7 @@ const { ALLOWED_ORIGINS } = require('./src/config');
 const { startStatsReconciler } = require('./src/services/statsRecoService');
 const { startOverdueSellerScheduler } = require('./src/services/sellerOverdueSweep');
 const { startAutoCompleteScheduler } = require('./src/services/orderAutoComplete');
+const { startEmailCampaignWorker } = require('./src/services/emailCampaigns');
 const { checkConnectivity, getConnectivity } = require('./src/services/zetupayService');
 
 const app = express();
@@ -94,7 +95,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/admin/messages', adminMessagesRoutes);
 // Admin-only order administration (payouts, dispute review).
 app.use('/api/admin', adminRoutes);
-// Marketplace Admin (partner) — separate JWT auth, not Firebase Auth.
+// Marketplace Admin (partner) Control Centre - Firebase Auth ID token with
+// the marketplaceAdmin custom claim (or the super admin identity).
 app.use('/api/marketplace-admin', marketplaceAdminRoutes);
 // Listings (public view increment, etc.)
 app.use('/api/listings', listingsRoutes);
@@ -113,6 +115,9 @@ app.listen(PORT, () => {
   // Auto-complete orders after 30-min verification window / expire pending payments.
   // Runs at boot and every 5 minutes.
   startAutoCompleteScheduler();
+  // Bulk email campaign queue: one batch per second within RESEND_RATE_PER_SECOND
+  // and the RESEND_DAILY_LIMIT UTC-day cap.
+  startEmailCampaignWorker();
   checkConnectivity().then((c) => {
     if (c.ok) {
       console.log(`[zetupay] connectivity OK (HTTP ${c.status}, ${c.elapsedMs}ms)`);

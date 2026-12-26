@@ -79,11 +79,17 @@ export const removeSeller = async (userId) => {
 };
 
 export const rejectApplication = async (userId, reason) => {
-  await updateDoc(doc(db, 'sellerApplications', userId), {
-    status: 'rejected',
-    rejectionReason: reason,
-    reviewedAt: serverTimestamp(),
-  });
+  // SECURITY: declined status (user profile + sellerApplications doc), the
+  // declined email and the audit entry are written by the backend through the
+  // same shared sequence as the Control Centre.
+  const user = auth.currentUser;
+  if (!user) throw new Error('You must be signed in');
+  const token = await user.getIdToken();
+  await axios.post(
+    `${BACKEND_URL}/api/admin/sellers/${encodeURIComponent(userId)}/decline`,
+    { reason: String(reason || '').trim() },
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
 };
 
 export const getAllUsers = async () => {

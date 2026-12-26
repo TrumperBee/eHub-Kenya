@@ -6,7 +6,7 @@ const SITE_URL = 'https://www.ehubmarket.me';
 
 // Public, indexable pages. Query-string variants (search, filters) and
 // private/account routes are deliberately never listed here.
-const STATIC_PATHS = ['/', '/browse', '/about', '/faq', '/how-it-works'];
+const STATIC_PATHS = ['/', '/browse', '/about', '/faq', '/how-it-works', '/friday-drops'];
 
 /** Escape text for XML element content (also safe inside attributes). */
 function escapeXml(value) {

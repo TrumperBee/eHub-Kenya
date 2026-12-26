@@ -69,7 +69,11 @@ export default function SellerDetailModal({ seller, onClose, onSuspend, onReinst
           <Stat label="Active listings" value={Number(seller.activeListingsCount || 0)} color="#4ADE80" />
           <Stat label="Revenue" value={formatKES(seller.totalRevenue || 0)} />
           <Stat label="Rating" value={`${Number(seller.avgRating || seller.sellerRating || 0).toFixed(1)} / 5`} color="#FACC15" />
-          <Stat label="Warnings" value={Number(seller.warnings || 0)} color={seller.warnings > 0 ? '#FB923C' : '#FFFFFF'} />
+          <Stat
+            label="Warnings"
+            value={`${Math.min(3, Math.max(0, Number(seller.warnings || 0)))} of 3`}
+            color={Number(seller.warnings || 0) >= 2 ? '#F87171' : Number(seller.warnings || 0) > 0 ? '#FB923C' : '#FFFFFF'}
+          />
           <Stat label="M-Pesa" value={seller.mpesaName || 'Not set'} />
         </div>
 

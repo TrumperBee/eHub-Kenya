@@ -17,7 +17,7 @@ const {
 
 test('static paths cover the public trust and browse pages', () => {
   assert.equal(SITE_URL, 'https://www.ehubmarket.me');
-  assert.deepEqual(STATIC_PATHS, ['/', '/browse', '/about', '/faq', '/how-it-works']);
+  assert.deepEqual(STATIC_PATHS, ['/', '/browse', '/about', '/faq', '/how-it-works', '/friday-drops']);
 });
 
 test('escapeXml escapes XML special characters', () => {
@@ -80,6 +80,7 @@ test('buildSitemapXml includes static pages and only active, non-flagged listing
   assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/about<\/loc>/);
   assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/faq<\/loc>/);
   assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/how-it-works<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/friday-drops<\/loc>/);
 
   assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/listing\/active-1<\/loc>\s*<lastmod>2026-12-15T12:00:00\.000Z<\/lastmod>/);
   assert.match(xml, /<loc>https:\/\/www\.ehubmarket\.me\/listing\/active-2<\/loc>\s*<lastmod>2026-12-01T12:00:00\.000Z<\/lastmod>/);

@@ -20,10 +20,12 @@ import { getAdminOrders, getAdminOverview } from '../../../services/adminDataSer
 import {
   ANALYTICS_FOOTER_HEIGHT,
   ANALYTICS_IMAGE_SIZE,
+  EXPORT_WEBSITE,
   analyticsFooterDate,
   analyticsImageFileName,
   analyticsImageLayout,
 } from '../../../utils/analyticsImage';
+import { drawExportBrandMark, loadExportLogo } from '../../../utils/exportBranding';
 import {
   ANALYTICS_DAYS,
   STATUS_COLORS,
@@ -200,12 +202,24 @@ export default function AnalyticsTab() {
     ctx.fillStyle = '#001450';
     ctx.fillRect(0, footerY, ANALYTICS_IMAGE_SIZE, ANALYTICS_FOOTER_HEIGHT);
 
+    // Real eHub logo (white plate + /logo.png) on the left of the footer,
+    // followed by the wordmark and ehubmarket.me.
+    const logo = await loadExportLogo();
+    const brand = drawExportBrandMark(
+      ctx,
+      logo,
+      footerY,
+      ANALYTICS_FOOTER_HEIGHT,
+      ANALYTICS_IMAGE_SIZE
+    );
+
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '700 34px Montserrat, Inter, sans-serif';
-    ctx.fillText('eHub Market Analytics', 48, footerY + 52);
+    ctx.fillText('eHub Market Analytics', brand.textX, footerY + 52, brand.maxTextWidth);
     ctx.font = '500 20px Inter, sans-serif';
-    ctx.fillText('ehubmarket.me', 48, footerY + 84);
+    ctx.fillText(EXPORT_WEBSITE, brand.textX, footerY + 84, brand.maxTextWidth);
 
     const dateText = analyticsFooterDate();
     ctx.font = '500 18px Inter, sans-serif';

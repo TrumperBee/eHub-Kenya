@@ -4,6 +4,7 @@ import { Mail, Lock, Zap, Shield, MessageCircle, ArrowLeft } from 'lucide-react'
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../../services/firebase';
 import { isGoogleOnlyAccountError, GOOGLE_ONLY_RESET_MESSAGE } from '../../utils/authErrors';
+import Seo from '../../components/common/Seo';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -54,6 +55,11 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden min-h-screen flex flex-col md:flex-row animate-fade-in">
+      <Seo
+        title="Reset Your Password | eHub Market"
+        description="Request a password reset link for your eHub Market account."
+        path="/forgot-password"
+      />
       <div className="relative md:w-1/2 min-h-[40vh] md:min-h-screen flex items-center justify-center p-8 md:p-12 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center"

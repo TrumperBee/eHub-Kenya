@@ -164,6 +164,7 @@ async function sendEmail(to, subject, htmlBody, options = {}) {
   const payload = { from: FROM, to, subject, html: htmlBody };
   if (options.text) payload.text = options.text;
   if (options.attachments) payload.attachments = options.attachments;
+  if (options.headers) payload.headers = options.headers;
 
   const result = await resend.emails.send(payload);
   if (result && result.error) {
@@ -1096,8 +1097,7 @@ async function sendSellerDeclinedEmail({ uid, email, sellerName = '' } = {}) {
   const key = `seller-declined-${uid || recipient}`;
   return runWithIdempotency(key, async () => {
     const message =
-      'Your seller application was not approved at this time. Contact admin on WhatsApp at ' +
-      'wa.me/254713079528 for more information.';
+      'Your seller application was not approved at this time. Contact admin on WhatsApp for more information.';
     return sendRaw({
       to: recipient,
       subject: 'eHub Market: Seller Application Update',
@@ -1109,7 +1109,7 @@ async function sendSellerDeclinedEmail({ uid, email, sellerName = '' } = {}) {
         cta: { url: 'https://wa.me/254713079528', label: 'Contact Admin on WhatsApp' },
         footerHtml: MARKET_FOOTER,
       }),
-      text: message,
+      text: `${message}\nWhatsApp: https://wa.me/254713079528`,
     });
   });
 }
@@ -1200,7 +1200,7 @@ async function sendAdminSupportMessageEmail({
           ),
         cta: { url: ctaUrl, label: ctaLabel },
         footerHtml:
-          `Reply to support on WhatsApp: <a href="${WHATSAPP_URL}" style="color:#003BFF;text-decoration:underline;">wa.me/254713079528</a> &middot; ${MARKET_FOOTER}`,
+          `Need help? <a href="${WHATSAPP_URL}" style="color:#003BFF;text-decoration:underline;">Chat with eHub Support on WhatsApp</a> &middot; ${MARKET_FOOTER}`,
       }),
       text:
         `Message from eHub Market Support\n\n${cleanText}\n\n` +

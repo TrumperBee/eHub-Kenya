@@ -58,9 +58,12 @@ export const getUserDocument = async (uid) => {
 // with "Missing or insufficient permissions".
 const OWNER_WRITE_BLOCKED_KEYS = [
   'email', 'phoneNumber', 'whatsappNumber', 'sellerWhatsapp', 'sellerPhone',
-  'uid', 'role', 'sellerApproved', 'sellerRating', 'sellerTotalRatings',
+  'uid', 'role', 'sellerApproved', 'sellerStatus', 'sellerApprovedAt', 'sellerApprovedBy',
+  'declineReason', 'declinedAt', 'sellerRating', 'sellerTotalRatings',
   'totalSales', 'completedSalesCount', 'totalPurchases', 'statsCounted', 'disabled', 'banned',
   'warnings', 'suspended', 'suspendedAt', 'suspensionReason', 'createdAt',
+  'marketplaceAdmin', 'marketplaceAdminAssignedAt', 'marketplaceAdminAssignedBy',
+  'marketplaceAdminAssignedByEmail', 'marketplaceAdminRevokedAt', 'marketplaceAdminRevokedBy',
 ];
 
 export const updateUserDocument = async (uid, data) => {

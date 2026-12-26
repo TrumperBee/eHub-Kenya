@@ -256,6 +256,25 @@ export default function AdminApplicationsPage({ embedded = false }) {
                     Applied {formatDate(app.submittedAt)}
                   </span>
 
+                  {isPending && (() => {
+                    const appliedMs = app.submittedAt?.toDate?.()?.getTime?.() ?? new Date(app.submittedAt || 0).getTime();
+                    const ageHours = Number.isFinite(appliedMs) ? (Date.now() - appliedMs) / 3600000 : 0;
+                    if (ageHours < 24) return null;
+                    const overdue = ageHours >= 48;
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide"
+                        style={{
+                          background: overdue ? '#FEE2E2' : '#FFEDD5',
+                          color: overdue ? '#B91C1C' : '#C2410C',
+                        }}
+                      >
+                        <Clock size={10} />
+                        {overdue ? 'Overdue review' : 'Review soon'} &middot; {Math.floor(ageHours / 24)}d pending
+                      </span>
+                    );
+                  })()}
+
                   {isPending ? (
                     showRejectInput === app.id ? (
                       <div className="flex gap-1.5">

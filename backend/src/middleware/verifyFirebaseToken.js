@@ -9,7 +9,11 @@ async function verifyFirebaseToken(req, res, next) {
   const token = authHeader.split('Bearer ')[1];
 
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    // checkRevoked=true makes Firebase re-check the token against the user's
+    // tokenValidAfterTime, so granting/revoking the marketplaceAdmin claim or
+    // calling revokeRefreshTokens ends access immediately instead of waiting
+    // for the ID token to expire.
+    const decoded = await adminAuth.verifyIdToken(token, true);
     req.user = decoded;
     next();
   } catch (err) {

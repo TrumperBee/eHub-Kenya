@@ -14,6 +14,7 @@ import DeveloperSettingsTab from './tabs/DeveloperSettingsTab';
 import AnalyticsTab from './tabs/AnalyticsTab';
 import MarketplaceAdminsTab from './tabs/MarketplaceAdminsTab';
 import AuditLogTab from './tabs/AuditLogTab';
+import EmailCampaignComposer from './components/EmailCampaignComposer';
 import SoldAccountsTab from './components/SoldAccountsTab';
 import NeedsAttentionList from './components/NeedsAttentionList';
 import { BACKEND_URL } from '../../utils/constants';
@@ -45,6 +46,7 @@ import {
   X,
   UserCog,
   ScrollText,
+  Mail,
 } from 'lucide-react';
 
 const TABS = [
@@ -60,6 +62,7 @@ const TABS = [
   { id: 'upload', label: 'Upload Account', icon: Upload },
   { id: 'marketplace-admins', label: 'Marketplace Admins', icon: UserCog },
   { id: 'audit-log', label: 'Audit Log', icon: ScrollText },
+  { id: 'campaigns', label: 'Bulk Email', icon: Mail },
   { id: 'developer', label: 'Developer Settings', icon: Settings },
 ];
 
@@ -712,6 +715,7 @@ export default function AdminDashboardPage() {
           {tab === 'upload' && <UploadAccountTab />}
           {tab === 'marketplace-admins' && <MarketplaceAdminsTab />}
           {tab === 'audit-log' && <AuditLogTab />}
+          {tab === 'campaigns' && <EmailCampaignComposer />}
           {tab === 'developer' && <DeveloperSettingsTab />}
         </section>
       </div>

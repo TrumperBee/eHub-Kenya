@@ -24,6 +24,7 @@ import SellersTab from './tabs/ma/MASellersTab';
 import OrdersTab from './tabs/ma/MAOrdersTab';
 import PayoutsTab from './tabs/ma/MAPayoutsTab';
 import ListingsTab from './tabs/ma/MAListingsTab';
+import EmailCampaignComposer from './components/EmailCampaignComposer';
 import OrderDetailModal from './modals/ma/MAOrderDetailModal';
 import SellerDetailModal from './modals/ma/MASellerDetailModal';
 import DeclineSellerModal from './modals/ma/MADeclineSellerModal';
@@ -33,7 +34,7 @@ import toast from 'react-hot-toast';
 import NoIndexMeta from '../../components/common/NoIndexMeta';
 
 const DASHBOARD_ROOT = '/marketplace-admin/dashboard';
-const TAB_IDS = ['overview', 'sellers', 'orders', 'sold-accounts', 'payouts', 'listings'];
+const TAB_IDS = ['overview', 'sellers', 'orders', 'sold-accounts', 'payouts', 'listings', 'campaigns'];
 
 const EMPTY_PAYOUTS = { payouts: [], totalPending: 0, totalFees: 0, count: 0 };
 
@@ -391,6 +392,8 @@ export default function MADashboardPage() {
           onFlag={handleFlagListing}
         />
       )}
+
+      {activeTab === 'campaigns' && <EmailCampaignComposer />}
 
       {selectedOrder && (
         <OrderDetailModal

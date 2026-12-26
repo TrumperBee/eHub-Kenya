@@ -12,6 +12,7 @@ async function approveSellerApplication({
   sellerName = '',
   userRef,
   applicationRef,
+  hasApplication = true,
   sendWelcome,
   serverTimestamp,
 }) {
@@ -20,23 +21,29 @@ async function approveSellerApplication({
     err.code = 'INVALID_SELLER_ID';
     throw err;
   }
-  if (!userRef || !applicationRef || typeof sendWelcome !== 'function' || typeof serverTimestamp !== 'function') {
+  if (!userRef || typeof sendWelcome !== 'function' || typeof serverTimestamp !== 'function') {
+    throw new Error('approveSellerApplication: missing dependencies');
+  }
+  if (hasApplication && !applicationRef) {
     throw new Error('approveSellerApplication: missing dependencies');
   }
 
   // 1. Persist the approval first. If either write fails, no email goes out.
   await userRef.update({
     role: 'seller',
+    sellerStatus: 'approved',
     sellerApproved: true,
     sellerApprovedAt: serverTimestamp(),
     sellerApprovedBy: adminUid,
     updatedAt: serverTimestamp(),
   });
-  await applicationRef.update({
-    status: 'approved',
-    reviewedAt: serverTimestamp(),
-    reviewedBy: adminUid,
-  });
+  if (hasApplication) {
+    await applicationRef.update({
+      status: 'approved',
+      reviewedAt: serverTimestamp(),
+      reviewedBy: adminUid,
+    });
+  }
 
   // 2. Welcome the seller. The sender is idempotent per uid and swallows its
   //    own failures, so a delivery problem cannot undo a saved approval.

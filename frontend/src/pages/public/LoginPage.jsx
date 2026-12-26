@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Lock, Zap, Shield, MessageCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import PasswordInput from '../../components/common/PasswordInput';
+import Seo from '../../components/common/Seo';
 import { resolveAuthRedirect, resolvePostSetupRedirect } from '../../utils/authRedirect';
 import {
   loginErrorMessage,
@@ -68,6 +69,11 @@ export default function LoginPage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden min-h-screen flex flex-col md:flex-row animate-fade-in">
+      <Seo
+        title="Sign In | eHub Market"
+        description="Sign in to your eHub Market account to buy and sell eFootball accounts in Kenya with M-Pesa escrow."
+        path="/login"
+      />
       <div className="relative md:w-1/2 min-h-[40vh] md:min-h-screen flex items-center justify-center p-8 md:p-12 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center"

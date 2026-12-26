@@ -4,6 +4,7 @@ import { CheckCircle2, KeyRound, Shield, Zap, Lock, MessageCircle, AlertTriangle
 import { confirmPasswordReset } from 'firebase/auth';
 import { auth } from '../../services/firebase';
 import PasswordInput from '../../components/common/PasswordInput';
+import Seo from '../../components/common/Seo';
 
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -90,6 +91,11 @@ export default function ResetPasswordPage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden min-h-screen flex flex-col md:flex-row animate-fade-in">
+      <Seo
+        title="Choose a New Password | eHub Market"
+        description="Choose a new password for your eHub Market account."
+        path="/reset-password"
+      />
       <div className="relative md:w-1/2 min-h-[40vh] md:min-h-screen flex items-center justify-center p-8 md:p-12 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center"

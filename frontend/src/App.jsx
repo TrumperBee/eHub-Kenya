@@ -35,6 +35,7 @@ import SetupUsernamePage from './pages/public/SetupUsernamePage';
 import FridayDropsPage from './pages/public/FridayDropsPage';
 import PaymentFailedPage from './pages/public/PaymentFailedPage';
 import MaintenancePage from './pages/public/MaintenancePage';
+import NotFoundPage from './pages/public/NotFoundPage';
 
 import BuyerDashboardPage from './pages/buyer/BuyerDashboardPage';
 import MyOrdersPage from './pages/buyer/MyOrdersPage';
@@ -90,13 +91,17 @@ function PageLayout({ children }) {
 }
 
 /** Private account/seller/admin pages: wrapped in the normal layout plus noindex. */
-function PrivatePageLayout({ children }) {
+function NoIndexPageLayout({ children }) {
   return (
     <>
       <NoIndexMeta />
       <PageLayout>{children}</PageLayout>
     </>
   );
+}
+
+function PrivatePageLayout({ children }) {
+  return <NoIndexPageLayout>{children}</NoIndexPageLayout>;
 }
 
 /** Private pages that render their own shell (auth/setup/marketplace admin). */
@@ -260,10 +265,10 @@ function AppContent() {
             }}
           >
             <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/login" element={<NoIndexOnly><LoginPage /></NoIndexOnly>} />
+            <Route path="/register" element={<NoIndexOnly><RegisterPage /></NoIndexOnly>} />
+            <Route path="/forgot-password" element={<NoIndexOnly><ForgotPasswordPage /></NoIndexOnly>} />
+            <Route path="/reset-password" element={<NoIndexOnly><ResetPasswordPage /></NoIndexOnly>} />
 
             <Route path="/" element={<PageLayout><HomePage /></PageLayout>} />
             <Route path="/browse" element={<PageLayout><BrowsePage /></PageLayout>} />
@@ -273,8 +278,8 @@ function AppContent() {
             <Route path="/faq" element={<PageLayout><FAQPage /></PageLayout>} />
             <Route path="/about" element={<PageLayout><AboutPage /></PageLayout>} />
             <Route path="/seller/:sellerId" element={<PageLayout><SellerPublicProfilePage /></PageLayout>} />
-            <Route path="/payment-failed" element={<PageLayout><PaymentFailedPage /></PageLayout>} />
-            <Route path="/payment-cancelled" element={<PageLayout><PaymentFailedPage /></PageLayout>} />
+            <Route path="/payment-failed" element={<NoIndexPageLayout><PaymentFailedPage /></NoIndexPageLayout>} />
+            <Route path="/payment-cancelled" element={<NoIndexPageLayout><PaymentFailedPage /></NoIndexPageLayout>} />
 
             <Route path="/setup-username" element={
               <NoIndexOnly><ProtectedRoute><SetupUsernamePage /></ProtectedRoute></NoIndexOnly>
@@ -348,7 +353,7 @@ function AppContent() {
               <Route path="/marketplace-admin/dashboard/*" element={<MADashboardPage />} />
             </Route>
 
-            <Route path="*" element={<PageLayout><HomePage /></PageLayout>} />
+            <Route path="*" element={<NoIndexPageLayout><NotFoundPage /></NoIndexPageLayout>} />
             </Routes>
             <PushPermissionBanner />
           </MaintenanceGate>

@@ -1,11 +1,20 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { XCircle, ArrowLeft, Headphones } from 'lucide-react';
+import Seo from '../../components/common/Seo';
 
 export default function PaymentFailedPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isCancelled = location.pathname === '/payment-cancelled';
+  const title = isCancelled ? 'Payment Cancelled | eHub Market' : 'Payment Unsuccessful | eHub Market';
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden pt-[68px] min-h-screen flex items-center justify-center animate-fade-in" style={{ background: '#F5F5F5' }}>
+      <Seo
+        title={title}
+        description="Your eHub Market M-Pesa payment was not completed. No money was taken from your account."
+        path={isCancelled ? '/payment-cancelled' : '/payment-failed'}
+      />
       <div className="max-w-md mx-auto px-4 text-center">
         <div className="card p-8">
           <XCircle size={64} className="mx-auto mb-6" style={{ color: '#C8102E' }} />

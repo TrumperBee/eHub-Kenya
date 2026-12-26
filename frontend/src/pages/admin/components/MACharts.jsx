@@ -16,15 +16,20 @@ import toast from 'react-hot-toast';
 import html2canvas from 'html2canvas';
 import { formatKES } from '../../../utils/formatters';
 import {
-  ANALYTICS_IMAGE_SIZE,
   analyticsFooterDate,
+  chartCaptureScale,
+  chartExportSize,
   chartImageFileName,
+  EXPORT_WEBSITE,
 } from '../../../utils/analyticsImage';
+import { drawExportBrandMark, loadExportLogo } from '../../../utils/exportBranding';
 import { Icon, Skeleton, T } from './MAUI';
 
-const CHART_AREA = 'h-[220px] md:h-[280px] w-full';
+const CHART_AREA = 'h-[260px] md:h-[320px] w-full';
 const GRID_STROKE = 'rgba(255,255,255,0.08)';
-const AXIS_TICK = { fill: 'rgba(255,255,255,0.45)', fontSize: 10 };
+const AXIS_TICK = { fill: 'rgba(255,255,255,0.5)', fontSize: 11 };
+const CATEGORY_TICK = { ...AXIS_TICK, fill: 'rgba(255,255,255,0.75)' };
+const VALUE_LABEL = { fill: '#E5E7EB', fontSize: 11 };
 
 const TOOLTIP_PROPS = {
   contentStyle: {
@@ -39,19 +44,37 @@ const TOOLTIP_PROPS = {
   cursor: { fill: 'rgba(255,255,255,0.06)', stroke: 'rgba(255,255,255,0.12)' },
 };
 
-const STATUS_META = [
-  { status: 'pending_payment', label: 'Pending Payment', color: '#9CA3AF' },
-  { status: 'awaiting_seller_delivery', label: 'Awaiting Login Share', color: '#F97316' },
-  { status: 'credentials_submitted', label: 'Login Shared', color: '#8B5CF6' },
-  { status: 'completed', label: 'Completed', color: '#16a34a' },
-  { status: 'disputed', label: 'Disputed', color: '#dc2626' },
-  { status: 'payment_failed', label: 'Payment Failed', color: 'rgba(220,38,38,0.5)' },
-  { status: 'refunded', label: 'Refunded', color: '#6B7280' },
-  { status: 'expired', label: 'Expired', color: '#F87171' },
-  { status: 'cancelled', label: 'Cancelled', color: '#4B5563' },
+// Every canonical order status is shown, using the same labels returned by the
+// shared backend adminData status map (also used by Orders filters and the
+// admin GET /orders / overview endpoints). Only the bar colour is presentation.
+const STATUS_COLORS = {
+  pending_payment: '#9CA3AF',
+  awaiting_seller_delivery: '#60A5FA',
+  credentials_submitted: '#C4B5FD',
+  completed: '#16a34a',
+  disputed: '#fb923c',
+  payment_failed: 'rgba(220,38,38,0.55)',
+  refunded: 'rgba(255,255,255,0.45)',
+  expired: 'rgba(248,113,113,0.5)',
+  cancelled: 'rgba(255,255,255,0.28)',
+};
+const FALLBACK_STATUSES = [
+  'pending_payment',
+  'awaiting_seller_delivery',
+  'credentials_submitted',
+  'completed',
+  'disputed',
+  'payment_failed',
+  'refunded',
+  'expired',
+  'cancelled',
 ];
-
-const FOOTER_HEIGHT = 104;
+const humanizeStatus = (status) =>
+  String(status || '')
+    .split('_')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 
 function compactKES(value) {
   const amount = Number(value) || 0;
@@ -81,8 +104,8 @@ function injectExportHeader(clonedDoc, dateText) {
     'gap:10px 16px',
     'background:#001450',
     'border-radius:10px',
-    'padding:16px 20px',
-    'margin-bottom:16px',
+    'padding:20px 24px',
+    'margin-bottom:18px',
     'font-family:Inter,sans-serif',
     'box-sizing:border-box',
   ].join(';');
@@ -90,17 +113,17 @@ function injectExportHeader(clonedDoc, dateText) {
   const brand = clonedDoc.createElement('div');
   const name = clonedDoc.createElement('p');
   name.textContent = 'eHub Market';
-  name.style.cssText = 'margin:0;font-size:24px;font-weight:700;line-height:1;color:#003BFF;';
+  name.style.cssText = 'margin:0;font-size:30px;font-weight:800;line-height:1;color:#003BFF;';
   const site = clonedDoc.createElement('p');
   site.textContent = 'ehubmarket.me';
-  site.style.cssText = 'margin:6px 0 0;font-size:14px;color:#FFFFFF;';
+  site.style.cssText = 'margin:8px 0 0;font-size:16px;color:#FFFFFF;';
   brand.appendChild(name);
   brand.appendChild(site);
 
   const date = clonedDoc.createElement('p');
   date.textContent = dateText;
   date.style.cssText =
-    'margin:0 0 0 auto;font-size:13px;color:rgba(255,255,255,0.6);white-space:nowrap;';
+    'margin:0 0 0 auto;font-size:15px;color:rgba(255,255,255,0.65);white-space:nowrap;';
 
   header.appendChild(brand);
   header.appendChild(date);
@@ -108,10 +131,9 @@ function injectExportHeader(clonedDoc, dateText) {
 }
 
 async function captureChart(node, chartName) {
-  const cssWidth = node.offsetWidth || 540;
   // Keep the capture at least 2x (retina) and bump the scale on narrow cards so
   // the 1080px output is never upscaled from a small bitmap.
-  const scale = Math.min(3, Math.max(2, ANALYTICS_IMAGE_SIZE / Math.max(cssWidth, 1)));
+  const scale = chartCaptureScale(node.offsetWidth);
   const dateText = analyticsFooterDate();
 
   const captured = await html2canvas(node, {
@@ -119,9 +141,17 @@ async function captureChart(node, chartName) {
     scale,
     useCORS: true,
     logging: false,
-    onclone: (clonedDoc) => {
-      const card = clonedDoc.querySelector(`[data-ma-chart-export="${chartName}"]`);
+    onclone: (clonedDoc, clonedCard) => {
+      const card =
+        clonedCard || clonedDoc.querySelector(`[data-ma-chart-export="${chartName}"]`);
       if (!card) return;
+      // The live card fades in via CSS animation. In the clone that animation
+      // restarts from opacity 0, so html2canvas could capture a faded or even
+      // blank card. Pin it to its finished state before capturing.
+      card.classList.remove('ma-fade');
+      card.style.animation = 'none';
+      card.style.opacity = '1';
+      card.style.transform = 'none';
       const actions = card.querySelector('[data-ma-chart-actions]');
       if (actions) actions.style.display = 'none';
       card.insertBefore(injectExportHeader(clonedDoc, dateText), card.firstChild);
@@ -132,29 +162,33 @@ async function captureChart(node, chartName) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-  const scaledHeight = Math.max(
-    1,
-    Math.round(captured.height * (ANALYTICS_IMAGE_SIZE / Math.max(captured.width, 1)))
-  );
-  canvas.width = ANALYTICS_IMAGE_SIZE;
-  canvas.height = scaledHeight + FOOTER_HEIGHT;
+  const size = chartExportSize(captured.width, captured.height);
+  canvas.width = size.width;
+  canvas.height = size.height;
 
   ctx.fillStyle = T.card;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(captured, 0, 0, ANALYTICS_IMAGE_SIZE, scaledHeight);
+  ctx.drawImage(captured, 0, 0, size.width, size.contentHeight);
 
   ctx.fillStyle = T.blue;
-  ctx.fillRect(0, scaledHeight, ANALYTICS_IMAGE_SIZE, FOOTER_HEIGHT);
+  ctx.fillRect(0, size.contentHeight, size.width, size.footerHeight);
 
+  // Brand mark: white plate + the real /logo.png image, then the site name.
+  const logo = await loadExportLogo();
+  const layout = drawExportBrandMark(
+    ctx,
+    logo,
+    size.contentHeight,
+    size.footerHeight,
+    size.width
+  );
   ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.font = '700 30px Inter, sans-serif';
-  ctx.fillText(
-    'eHub Market Analytics · ehubmarket.me',
-    ANALYTICS_IMAGE_SIZE / 2,
-    scaledHeight + FOOTER_HEIGHT / 2
-  );
+  ctx.fillText('eHub Market Analytics', layout.textX, layout.titleY, layout.maxTextWidth);
+  ctx.font = '500 20px Inter, sans-serif';
+  ctx.fillText(EXPORT_WEBSITE, layout.textX, layout.subtitleY, layout.maxTextWidth);
 
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob(
@@ -244,8 +278,8 @@ function ChartCard({ title, chartName, children }) {
     >
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <p
-          className="text-[10px] font-bold uppercase tracking-[0.16em]"
-          style={{ color: T.muted }}
+          className="text-[11px] font-bold uppercase tracking-[0.16em]"
+          style={{ color: 'rgba(255,255,255,0.55)' }}
         >
           {title}
         </p>
@@ -302,7 +336,7 @@ export function MAChartsSkeleton() {
             <Skeleton style={{ width: 120, height: 10 }} />
             <Skeleton style={{ width: 92, height: 24, borderRadius: 8 }} />
           </div>
-          <Skeleton className="mt-4" style={{ height: 220, borderRadius: 8 }} />
+          <Skeleton className="mt-4 h-[220px] md:h-[280px]" style={{ borderRadius: 8 }} />
         </div>
       ))}
     </div>
@@ -321,10 +355,17 @@ export default function MAChartsSection({ analytics }) {
     : [];
   const topSellers = Array.isArray(analytics?.topSellers) ? analytics.topSellers : [];
 
-  const statusData = STATUS_META.map((meta) => {
-    const found = statusBreakdown.find((entry) => entry.status === meta.status);
-    return { ...meta, count: Number(found?.count) || 0 };
-  });
+  // The backend returns every canonical status with its canonical label. Fall
+  // back to the full status list only if an older payload is missing entries.
+  const breakdown = statusBreakdown.length
+    ? statusBreakdown
+    : FALLBACK_STATUSES.map((status) => ({ status, label: humanizeStatus(status), count: 0 }));
+  const statusData = breakdown.map((entry) => ({
+    status: entry.status,
+    label: entry.label || humanizeStatus(entry.status),
+    color: STATUS_COLORS[entry.status] || '#9CA3AF',
+    count: Number(entry.count) || 0,
+  }));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -378,17 +419,17 @@ export default function MAChartsSection({ analytics }) {
             <YAxis
               type="category"
               dataKey="label"
-              width={104}
-              tick={{ ...AXIS_TICK, fill: 'rgba(255,255,255,0.65)' }}
+              width={116}
+              tick={CATEGORY_TICK}
               axisLine={false}
               tickLine={false}
             />
             <Tooltip {...TOOLTIP_PROPS} formatter={(value) => [value, 'Orders']} />
-            <Bar dataKey="count" radius={[0, 6, 6, 0]} maxBarSize={16}>
+            <Bar dataKey="count" radius={[0, 6, 6, 0]} maxBarSize={18}>
               {statusData.map((entry) => (
                 <Cell key={entry.status} fill={entry.color} />
               ))}
-              <LabelList dataKey="count" position="right" fill="#E5E7EB" fontSize={10} />
+              <LabelList dataKey="count" position="right" {...VALUE_LABEL} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -458,8 +499,8 @@ export default function MAChartsSection({ analytics }) {
               <YAxis
                 type="category"
                 dataKey="name"
-                width={104}
-                tick={{ ...AXIS_TICK, fill: 'rgba(255,255,255,0.65)' }}
+                width={116}
+                tick={CATEGORY_TICK}
                 tickFormatter={(value) =>
                   String(value).length > 14 ? `${String(value).slice(0, 13)}…` : value
                 }
@@ -471,9 +512,9 @@ export default function MAChartsSection({ analytics }) {
                 dataKey="orders"
                 fill="url(#maTopSellerGradient)"
                 radius={[0, 6, 6, 0]}
-                maxBarSize={16}
+                maxBarSize={18}
               >
-                <LabelList dataKey="orders" position="right" fill="#E5E7EB" fontSize={10} />
+                <LabelList dataKey="orders" position="right" {...VALUE_LABEL} />
               </Bar>
             </BarChart>
           </ResponsiveContainer>

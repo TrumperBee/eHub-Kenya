@@ -13,15 +13,25 @@ import {
   formatDate,
 } from '../../components/MAUI';
 
-function payoutNet(payout) {
-  const net = Number(payout.payoutAmount);
-  if (Number.isFinite(net) && net > 0) return net;
-  return Math.max(0, Number(payout.amount || 0) - Number(payout.platformFee || payout.fee || 0));
+function payoutFee(payout, feePercent = 0) {
+  const recorded = Number(payout.platformFee ?? payout.fee);
+  if (recorded !== undefined && Number.isFinite(recorded) && (payout.platformFee !== undefined || payout.fee !== undefined)) {
+    return recorded;
+  }
+  const amount = Number(payout.amount) || 0;
+  return Math.round(amount * (Math.max(0, Number(feePercent) || 0) / 100));
 }
 
-function PayoutCard({ payout, onMarkPaid, onMessage }) {
+function payoutNet(payout, feePercent = 0) {
+  const net = Number(payout.payoutAmount);
+  if (Number.isFinite(net) && net > 0) return net;
+  return Math.max(0, Number(payout.amount || 0) - payoutFee(payout, feePercent));
+}
+
+function PayoutCard({ payout, feePercent, onMarkPaid, onMessage }) {
   const phone = payout.mpesaPhone || payout.sellerPhone || '';
-  const net = payoutNet(payout);
+  const net = payoutNet(payout, feePercent);
+  const fee = payoutFee(payout, feePercent);
 
   return (
     <article
@@ -64,9 +74,11 @@ function PayoutCard({ payout, onMarkPaid, onMessage }) {
           <p className="font-bold" style={{ fontSize: '1.35rem', color: '#4ADE80' }}>{formatKES(net)}</p>
         </div>
         <div className="text-right">
-          <p className="text-[11px]" style={{ color: T.muted }}>Platform fee</p>
+          <p className="text-[11px]" style={{ color: T.muted }}>
+            Platform fee{feePercent > 0 ? ` (${feePercent}%)` : ''}
+          </p>
           <p className="text-sm font-semibold" style={{ color: T.secondary }}>
-            {formatKES(payout.platformFee || payout.fee || 0)}
+            {formatKES(fee)}
           </p>
         </div>
       </div>
@@ -144,6 +156,7 @@ export default function PayoutsTab({ data, loading, error, onRefresh, setMarkPai
   }
 
   const { payouts = [], totalPending = 0, count = 0 } = data || {};
+  const feePercent = Math.max(0, Number(data?.platformFeePercent) || 0);
 
   return (
     <div className="space-y-4">
@@ -177,6 +190,7 @@ export default function PayoutsTab({ data, loading, error, onRefresh, setMarkPai
             <PayoutCard
               key={payout.id}
               payout={payout}
+              feePercent={feePercent}
               onMarkPaid={setMarkPaidOrder}
               onMessage={setMessageTarget}
             />

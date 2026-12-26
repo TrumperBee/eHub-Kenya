@@ -1,6 +1,5 @@
 import { MessageCircle, Wrench } from 'lucide-react';
 import {
-  MAINTENANCE_WHATSAPP_NUMBER,
   MAINTENANCE_WHATSAPP_URL,
   resolveMaintenanceMessage,
 } from '../../utils/maintenance';
@@ -36,10 +35,10 @@ export default function MaintenancePage({ message }) {
             href={MAINTENANCE_WHATSAPP_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-[#FFF100] hover:underline"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-3 py-1 font-semibold text-white hover:bg-[#1FBF5B]"
           >
             <MessageCircle size={13} aria-hidden="true" />
-            Follow updates on WhatsApp: {MAINTENANCE_WHATSAPP_NUMBER}
+            Chat with eHub Support on WhatsApp
           </a>
         </p>
       </div>

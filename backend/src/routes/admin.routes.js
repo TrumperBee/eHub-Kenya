@@ -18,7 +18,8 @@ const { admin, adminDb, adminAuth } = require('../services/firebaseAdmin');
 const { verifyFirebaseToken } = require('../middleware/verifyFirebaseToken');
 const { runOverdueSellerCheck } = require('../services/sellerOverdueSweep');
 const { approveSellerApplication, VALID_SELLER_UID } = require('../services/sellerApproval');
-const { sendSellerApprovedEmail, sendSellerPayoutSentEmail } = require('../services/emailService');
+const { declineSellerApplication } = require('../services/sellerDecline');
+const { sendSellerApprovedEmail, sendSellerDeclinedEmail, sendSellerPayoutSentEmail } = require('../services/emailService');
 const { notifySellerPayoutSent } = require('../services/payoutNotification');
 const { sellerPayout } = require('../utils/payouts');
 const {
@@ -318,6 +319,74 @@ router.post('/sellers/:uid/approve', verifyFirebaseToken, requireAdmin, async (r
       serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     });
     return res.json({ success: true, ...result });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/admin/sellers/:uid/decline
+ * Declines a pending seller application through the same shared sequence as
+ * the Control Centre: user profile + application document updated, declined
+ * email sent (best effort) and an audit entry written. The super admin UI
+ * calls this instead of writing sellerApplications/{uid} from the browser.
+ */
+router.post('/sellers/:uid/decline', verifyFirebaseToken, requireAdmin, async (req, res, next) => {
+  try {
+    const { uid } = req.params;
+    if (!VALID_SELLER_UID.test(uid)) {
+      return res.status(400).json({ success: false, error: 'Invalid seller id' });
+    }
+    const reason = String(req.body?.reason || '').trim();
+
+    const userRef = adminDb.doc(`users/${uid}`);
+    const applicationRef = adminDb.doc(`sellerApplications/${uid}`);
+    const [userSnap, applicationSnap] = await Promise.all([
+      userRef.get(),
+      applicationRef.get(),
+    ]);
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, error: 'Seller not found' });
+    }
+    const userData = userSnap.data();
+    if (userData.sellerApproved === true) {
+      return res.status(400).json({
+        success: false,
+        error: 'Approved sellers cannot be declined. Suspend the seller instead.',
+      });
+    }
+
+    const sellerName =
+      userData.displayName ||
+      (applicationSnap.exists ? applicationSnap.data().desiredSellerName : '') ||
+      userData.username ||
+      '';
+
+    const result = await declineSellerApplication({
+      uid,
+      reason,
+      adminUid: req.user.uid,
+      userRef,
+      applicationRef,
+      hasApplication: applicationSnap.exists,
+      sendDeclined: ({ uid: declinedUid }) =>
+        sendSellerDeclinedEmail({ uid: declinedUid, sellerName }),
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    await logAction({
+      actorUid: req.user.uid,
+      actorEmail: req.user.email || '',
+      actorRole: 'superAdmin',
+      action: 'seller.declined',
+      targetType: 'seller',
+      targetId: uid,
+      targetDescription: `@${userData.username || userData.displayName || uid}`,
+      metadata: { reason, sellerName },
+      ip: req.ip,
+    });
+
+    return res.json({ success: true, ...result, message: 'Seller declined' });
   } catch (err) {
     return next(err);
   }

@@ -4,6 +4,7 @@ import { Menu, X, Bell, LogOut, Shield, ShoppingBag, User, House, Search, HelpCi
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { ADMIN_EMAIL, ADMIN_ROUTE } from '../../utils/constants';
+import { checkMarketplaceAdminAccess } from '../../context/MarketplaceAdminContext';
 import { formatRelativeTime } from '../../utils/formatters';
 import { isDropLive } from '../../utils/fridayUtils';
 import useSellerActionOrders from '../../hooks/useSellerActionOrders';
@@ -28,8 +29,10 @@ export default function Navbar() {
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
 
-  // Control Centre entry is only rendered for accounts whose Firebase token
-  // carries the marketplaceAdmin custom claim (never merely hidden by CSS).
+  // Control Centre entry is only rendered for accounts allowed by the same
+  // rule the Control Centre itself enforces: the marketplaceAdmin custom claim,
+  // or the super admin identity (email) who can use the shared dashboard.
+  // Never merely hidden by CSS.
   useEffect(() => {
     let active = true;
     if (!currentUser) {
@@ -37,10 +40,9 @@ export default function Navbar() {
       setIsMarketplaceAdmin(false);
       return undefined;
     }
-    currentUser
-      .getIdTokenResult()
-      .then((result) => {
-        if (active) setIsMarketplaceAdmin(result?.claims?.marketplaceAdmin === true);
+    checkMarketplaceAdminAccess(currentUser)
+      .then(({ allowed }) => {
+        if (active) setIsMarketplaceAdmin(allowed === true);
       })
       .catch(() => {
         if (active) setIsMarketplaceAdmin(false);

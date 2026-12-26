@@ -54,6 +54,13 @@ function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onVi
   const tier = seller.tier || seller.sellerTier || getTierFromSalesCount(sales).label;
   const reason = seller.applicationReason || seller.applicationNote || '';
   const joined = seller.createdAt;
+  const warnings = Math.max(0, Number(seller.warnings || 0));
+  const joinedMs = joined ? new Date(joined).getTime() : NaN;
+  const pendingHours =
+    status === 'pending' && Number.isFinite(joinedMs)
+      ? (Date.now() - joinedMs) / 3600000
+      : 0;
+  const pendingOverdue = pendingHours >= 24;
 
   return (
     <article
@@ -108,6 +115,39 @@ function SellerCard({ seller, onApprove, onDecline, onSuspend, onReinstate, onVi
           </>
         )}
       </div>
+
+        {status === 'pending' && pendingOverdue && (
+          <div
+            className="mt-3 rounded-lg px-3 py-2 text-xs font-semibold flex items-center gap-2"
+            style={{
+              background: pendingHours >= 48 ? 'rgba(220,38,38,0.14)' : 'rgba(249,115,22,0.14)',
+              border: `1px solid ${pendingHours >= 48 ? 'rgba(248,113,113,0.4)' : 'rgba(251,146,60,0.4)'}`,
+              color: pendingHours >= 48 ? '#FCA5A5' : '#FDBA74',
+            }}
+          >
+            <Icon name="clock" size={13} />
+            Pending {Math.floor(pendingHours / 24)}d &middot; {pendingHours >= 48 ? 'overdue review' : 'review soon'}
+          </div>
+        )}
+
+        {status !== 'pending' && warnings > 0 && (
+          <div
+            className="mt-3 rounded-lg px-3 py-2 text-xs font-semibold flex items-center justify-between gap-2"
+            style={{
+              background: warnings >= 2 ? 'rgba(220,38,38,0.14)' : 'rgba(249,115,22,0.14)',
+              border: `1px solid ${warnings >= 2 ? 'rgba(248,113,113,0.4)' : 'rgba(251,146,60,0.4)'}`,
+              color: warnings >= 2 ? '#FCA5A5' : '#FDBA74',
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Icon name="alert" size={13} />
+              {warnings} of 3 warnings
+            </span>
+            <span className="font-normal" style={{ color: T.muted }}>
+              {warnings >= 2 ? 'One more suspends the seller' : 'Overdue handover warning'}
+            </span>
+          </div>
+        )}
 
       {status === 'pending' && reason && (
         <div className="mt-3">

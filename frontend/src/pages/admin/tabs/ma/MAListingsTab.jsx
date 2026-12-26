@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatKES } from '../../../../utils/formatters';
+import { accountLinkTypeLabel } from '../../../../utils/handover';
 import {
   EmptyState,
   ErrorState,
@@ -114,6 +115,18 @@ function ListingCard({ listing, onRemove, onFlag }) {
             </span>
             <span className="text-[11px]" style={{ color: T.muted }}>{formatDate(listing.createdAt)}</span>
           </div>
+
+          <p className="mt-2 text-[11px] break-words" style={{ color: T.muted }}>
+            How is this account linked:{' '}
+            <span style={{ color: 'rgba(255,255,255,0.78)' }}>
+              {listing.accountLinkTypeLabel || accountLinkTypeLabel(listing.accountLinkType) || 'Not recorded'}
+            </span>
+            {listing.linkedElsewhere
+              ? listing.unlinkAcknowledged
+                ? ' - unlink promised'
+                : ' - unlink not confirmed'
+              : ''}
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5 shrink-0">

@@ -10,8 +10,8 @@ const ORDER_STATUS_MAP = {
   pending_payment: 'Awaiting Payment',
   payment_confirmed: 'New Paid Order',
   awaiting_seller_delivery: 'New Paid Order',
-  in_transfer: 'Waiting for Buyer',
-  credentials_submitted: 'Waiting for Buyer',
+  in_transfer: 'Login Shared',
+  credentials_submitted: 'Login Shared',
   completed: 'Sale Complete',
   disputed: 'Payment on Hold',
   refunded: 'Order Refunded',
@@ -179,8 +179,8 @@ export default function OverviewTab({ profile, onTabChange }) {
           <ol className="list-decimal pl-5 space-y-1">
             <li><strong>Create a listing.</strong> Go to "My Listings" <ArrowRight size={14} className="inline" /> New Listing. Add clear photos of your squad, list your star players, and set a fair price.</li>
             <li><strong>Wait for a buyer.</strong> Once your listing is live, buyers can find it on the Browse page. You will receive a notification when someone pays.</li>
-            <li><strong>Complete the delivery.</strong> When you get an order, go to "My Orders", open the order, and submit the buyer's eFootball account login details using the delivery form. They are delivered privately inside the order.</li>
-            <li><strong>Get paid.</strong> Once the buyer verifies the account and confirms delivery, the admin will process your payout to your registered payout phone number.</li>
+            <li><strong>Share the login and complete the handover.</strong> When you get an order, go to &quot;My Orders&quot;, open the order, and share the login with the buyer on WhatsApp (or the optional &quot;Share the login here instead of WhatsApp&quot; form). Help the buyer log in, then tap &quot;Handover done&quot;.</li>
+            <li><strong>Get paid.</strong> The buyer has 30 minutes to confirm everything is fine. Once they confirm (or the window ends), the order completes and the admin processes your payout to your registered payout phone number.</li>
           </ol>
           <div className="mt-3 pt-3" style={{ borderTop: '1px solid #FFF100' }}>
             <p className="font-semibold mb-1">Tips for faster sales:</p>

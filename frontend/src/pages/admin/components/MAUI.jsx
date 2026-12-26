@@ -217,6 +217,12 @@ const ICONS = {
     </>
   ),
   spinner: <path d="M21 12a9 9 0 1 1-6.2-8.5" />,
+  mail: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 20, className = '', strokeWidth = 2, style }) {

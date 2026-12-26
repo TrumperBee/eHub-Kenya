@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import AdminLayout from '../../components/admin/AdminLayout';
 import { TIERS } from '../../utils/constants';
 import { formatKES, formatDate } from '../../utils/formatters';
+import { accountLinkTypeLabel, requiresUnlinkAcknowledgment } from '../../utils/handover';
 import { Package, Tag } from 'lucide-react';
 
 export default function AdminListingsPage({ embedded = false }) {
@@ -130,6 +131,7 @@ export default function AdminListingsPage({ embedded = false }) {
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Title</th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Tier</th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Seller</th>
+                <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Account link</th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Price</th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Status</th>
                 <th className="pb-3 text-xs font-semibold uppercase tracking-wider text-konami-text-muted">Views</th>
@@ -143,6 +145,14 @@ export default function AdminListingsPage({ embedded = false }) {
                   <td className="py-3 text-sm text-konami-text max-w-[200px] truncate">{listing.title || '-'}</td>
                   <td className="py-3 text-sm" style={{ color: TIERS[listing.tier]?.color || '#6B7280' }}>{TIERS[listing.tier]?.label || listing.tier}</td>
                   <td className="py-3 text-sm text-konami-text-dim">{listing.sellerDisplayName || '-'}</td>
+                  <td className="py-3 text-sm text-konami-text-dim">
+                    {accountLinkTypeLabel(listing.accountLinkType) || 'Not recorded'}
+                    {requiresUnlinkAcknowledgment(listing.accountLinkType)
+                      ? listing.unlinkAcknowledged
+                        ? ' - unlink promised'
+                        : ' - unlink not confirmed'
+                      : ''}
+                  </td>
                   <td className="py-3 text-sm font-semibold text-konami-text">{formatKES(listing.price)}</td>
                   <td className="py-3">
                     <span className={`text-xs ${

@@ -10,6 +10,14 @@ const {
   getUserEmail,
 } = require('../services/emailService');
 const { logAction } = require('../services/auditLog');
+const { approveSellerApplication } = require('../services/sellerApproval');
+const { declineSellerApplication } = require('../services/sellerDecline');
+const { sellerCompletedSalePatch } = require('../services/sellerSalesCount');
+const {
+  normalizeAccountLinkType,
+  accountLinkTypeLabel,
+  requiresUnlinkAcknowledgment,
+} = require('../services/handoverStages');
 const {
   getPlatformFeePercent,
   calculateFee,
@@ -443,35 +451,19 @@ router.patch('/sellers/:uid/approve', verifyMarketplaceAdminToken, async (req, r
       return res.status(400).json({ success: false, error: 'Seller is not pending approval' });
     }
 
-    await userRef.update({
-      role: 'seller',
-      sellerStatus: 'approved',
-      sellerApproved: true,
-      sellerApprovedAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    const sellerName =
+      userData.displayName || application?.desiredSellerName ||
+      userData.username || 'Seller';
+    await approveSellerApplication({
+      uid,
+      adminUid: req.marketplaceAdmin.adminId || req.marketplaceAdmin.uid || '',
+      sellerName,
+      userRef,
+      applicationRef: application ? adminDb.doc(`sellerApplications/${uid}`) : null,
+      hasApplication: Boolean(application),
+      sendWelcome: sendSellerApprovedEmail,
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     });
-
-    if (application) {
-      await adminDb.doc(`sellerApplications/${uid}`).update({
-        status: 'approved',
-        reviewedAt: admin.firestore.FieldValue.serverTimestamp(),
-        reviewedBy: req.marketplaceAdmin.adminId,
-      }).catch((err) => {
-        console.error('Seller application update failed:', err.message);
-      });
-    }
-
-    // Send approval email (best effort)
-    try {
-      await sendSellerApprovedEmail({
-        uid,
-        sellerName:
-          userData.displayName || application?.desiredSellerName ||
-          userData.username || 'Seller',
-      });
-    } catch (emailErr) {
-      console.error('Approval email failed:', emailErr);
-    }
 
     await logAction({
       ...auditActor(req),
@@ -518,36 +510,21 @@ router.patch('/sellers/:uid/decline', verifyMarketplaceAdminToken, async (req, r
       });
     }
 
-    await userRef.update({
-      sellerStatus: 'declined',
-      sellerApproved: false,
-      declineReason: reason || '',
-      declinedAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    const email = contact.email || application?.email || userData.email || '';
+    const sellerName =
+      userData.displayName || application?.desiredSellerName ||
+      userData.username || 'there';
+    await declineSellerApplication({
+      uid,
+      reason: reason || '',
+      adminUid: req.marketplaceAdmin.adminId || req.marketplaceAdmin.uid || '',
+      userRef,
+      applicationRef: application ? adminDb.doc(`sellerApplications/${uid}`) : null,
+      hasApplication: Boolean(application),
+      sendDeclined: ({ uid: declinedUid }) =>
+        sendSellerDeclinedEmail({ uid: declinedUid, email, sellerName }),
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     });
-
-    if (application) {
-      await adminDb.doc(`sellerApplications/${uid}`).update({
-        status: 'rejected',
-        rejectionReason: reason || '',
-        reviewedAt: admin.firestore.FieldValue.serverTimestamp(),
-        reviewedBy: req.marketplaceAdmin.adminId,
-      }).catch((err) => {
-        console.error('Seller application update failed:', err.message);
-      });
-    }
-
-    try {
-      await sendSellerDeclinedEmail({
-        uid,
-        email: contact.email || application?.email || userData.email || '',
-        sellerName:
-          userData.displayName || application?.desiredSellerName ||
-          userData.username || 'there',
-      });
-    } catch (emailErr) {
-      console.error('Decline email failed:', emailErr);
-    }
 
     await logAction({
       ...auditActor(req),
@@ -708,6 +685,22 @@ router.post('/orders/:orderId/rule-buyer', verifyMarketplaceAdminToken, async (r
       });
     }
 
+    // Keep the dedicated dispute record in step with the order (same shape as
+    // POST /api/escrow/resolve so both admin dashboards leave identical data).
+    await adminDb.collection('disputes').doc(orderId).set(
+      {
+        status: 'resolved',
+        resolution: 'refunded',
+        resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+        resolvedById: req.marketplaceAdmin.adminId,
+        resolvedByName: req.marketplaceAdmin.name || 'Admin',
+        orderStatus: 'refunded',
+        escrowStatus: 'refunded',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((err) => console.error(`Dispute record update failed for order ${orderId}:`, err));
+
     // Notify buyer and seller of the outcome (best effort)
     try {
       const emailOrder = {
@@ -764,32 +757,55 @@ router.post('/orders/:orderId/rule-seller', verifyMarketplaceAdminToken, async (
       return res.status(400).json({ success: false, error: 'Order is not disputed' });
     }
 
-    // Update order to completed
+    // Update order to completed (same fields as escrowController.resolve's
+    // release path so payouts, revenue and seller tier counts match).
+    const serverStamp = admin.firestore.FieldValue.serverTimestamp();
     await orderRef.update({
       status: 'completed',
       escrowStatus: 'released',
+      payoutStatus: order.payoutStatus === 'paid' ? 'paid' : 'payout_pending_admin_manual',
+      completedAt: serverStamp,
       disputeStatus: 'resolved',
       disputeResolution: 'seller_favored',
-      resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+      resolvedAt: serverStamp,
       resolvedBy: req.marketplaceAdmin.adminId,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: serverStamp,
     });
 
     // Mark listing as sold
     if (order.listingId) {
       await adminDb.collection('listings').doc(order.listingId).update({
         status: 'sold',
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        reservedById: admin.firestore.FieldValue.delete(),
+        reservedAt: admin.firestore.FieldValue.delete(),
+        updatedAt: serverStamp,
       });
     }
 
-    // Increment seller sales count
+    // Increment seller sales counters (totalSales + completedSalesCount)
     if (order.sellerId) {
-      await adminDb.collection('users').doc(order.sellerId).update({
-        completedSalesCount: admin.firestore.FieldValue.increment(1),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      await adminDb.collection('users').doc(order.sellerId).update(
+        sellerCompletedSalePatch({
+          increment: (value) => admin.firestore.FieldValue.increment(value),
+          serverTimestamp: () => serverStamp,
+        })
+      );
     }
+
+    // Keep the dedicated dispute record in step with the order.
+    await adminDb.collection('disputes').doc(orderId).set(
+      {
+        status: 'resolved',
+        resolution: 'released_to_seller',
+        resolvedAt: new Date().toISOString(),
+        resolvedById: req.marketplaceAdmin.adminId,
+        resolvedByName: req.marketplaceAdmin.name || 'Admin',
+        orderStatus: 'completed',
+        escrowStatus: 'released',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    ).catch((err) => console.error(`Dispute record update failed for order ${orderId}:`, err));
 
     // Notify buyer and seller of the outcome (best effort)
     try {
@@ -949,6 +965,9 @@ router.get('/dashboard/listings', verifyMarketplaceAdminToken, async (req, res, 
         if (!titleMatch && !sellerMatch) continue;
       }
 
+      const linkType = normalizeAccountLinkType(data.accountLinkType);
+      const linkLabel = linkType ? accountLinkTypeLabel(linkType) : '';
+
       listings.push({
         id: doc.id,
         title: data.title || '',
@@ -960,6 +979,10 @@ router.get('/dashboard/listings', verifyMarketplaceAdminToken, async (req, res, 
         status: data.status || '',
         viewCount: data.viewCount || 0,
         featured: data.featured || false,
+        accountLinkType: linkType,
+        accountLinkTypeLabel: linkLabel,
+        linkedElsewhere: requiresUnlinkAcknowledgment(linkType),
+        unlinkAcknowledged: data.unlinkAcknowledged === true,
         createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
         tier: data.tier || '',
         platform: data.platform || '',

@@ -139,7 +139,7 @@ export default function EarningsTab({ profile }) {
           <p>Payments are processed through ZetuPay (M-Pesa) and held by eHub until an order completes:</p>
           <ol className="list-decimal pl-4 space-y-0.5">
             <li>When a buyer pays, the funds are held securely while the order is in progress (Payout Pending).</li>
-            <li>Once you transfer the account and the buyer confirms delivery, escrow is released and the payout becomes <strong>Eligible</strong> — the admin sends it manually, typically within 24-48 hours after confirmation, to your registered payout phone number.</li>
+            <li>Once you share the login and the order completes (the buyer confirms the handover, or the 30-minute check window ends), the payout becomes <strong>Eligible</strong> — the admin sends it manually, typically within 24-48 hours, to your registered payout phone number.</li>
             <li>If there is a dispute, the funds stay held until the admin resolves it.</li>
           </ol>
           <p className="mt-2">

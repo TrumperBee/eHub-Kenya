@@ -42,7 +42,7 @@ const DARK = {
 
 const TEMPLATES = [
   'Please confirm you received the account.',
-  'Please submit your credentials now.',
+  'Please share the login details with the buyer now.',
   'Your payout has been sent.',
 ];
 

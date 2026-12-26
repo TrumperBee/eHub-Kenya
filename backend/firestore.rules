@@ -1,4 +1,4 @@
-// Last security audit: 2026-11-18
+// Last security audit: 2026-12-22
 // Audited by: Claude + Victor Ochieng
 //
 // Threat model notes
@@ -25,8 +25,22 @@ service cloud.firestore {
 
     function isLoggedIn() { return request.auth != null; }
     function isOwner(uid) { return isLoggedIn() && request.auth.uid == uid; }
+
+    // Control Centre access: the super admin email OR a user carrying the
+    // marketplaceAdmin custom claim (granted from the super admin dashboard).
+    // The claim is re-verified server-side on every backend request; these
+    // rules apply the same identity to direct Firestore reads/writes.
+    function hasAdminClaim() {
+      return isLoggedIn() && (
+        request.auth.token.get('marketplaceAdmin', false) == true ||
+        request.auth.token.get('superAdmin', false) == true
+      );
+    }
     function isAdmin() {
-      return isLoggedIn() && request.auth.token.email == adminEmail();
+      return isLoggedIn() && (
+        request.auth.token.get('email', '') == adminEmail() ||
+        hasAdminClaim()
+      );
     }
     function isSeller() {
       return isLoggedIn() &&
@@ -44,7 +58,8 @@ service cloud.firestore {
     // admin (or the backend) may change them.
     function userProtectedKeys() {
       return [
-        'uid', 'role', 'sellerApproved', 'sellerRating', 'sellerTotalRatings',
+        'uid', 'role', 'sellerApproved', 'sellerStatus', 'sellerApprovedAt', 'sellerApprovedBy',
+        'declineReason', 'declinedAt', 'sellerRating', 'sellerTotalRatings',
         'totalSales', 'completedSalesCount', 'totalPurchases', 'statsCounted', 'disabled', 'banned',
         'warnings', 'suspended', 'suspendedAt', 'suspensionReason', 'createdAt',
         'marketplaceAdmin', 'marketplaceAdminAssignedAt', 'marketplaceAdminAssignedBy',
@@ -89,7 +104,14 @@ service cloud.firestore {
         && (!('sellerTotalRatings' in request.resource.data) || request.resource.data.sellerTotalRatings == 0)
         && (!('totalSales' in request.resource.data) || request.resource.data.totalSales == 0)
         && (!('completedSalesCount' in request.resource.data) || request.resource.data.completedSalesCount == 0)
-        && (!('totalPurchases' in request.resource.data) || request.resource.data.totalPurchases == 0);
+        && (!('totalPurchases' in request.resource.data) || request.resource.data.totalPurchases == 0)
+        // A brand-new account cannot pre-seed admin/trust state either.
+        && !request.resource.data.keys().hasAny([
+          'sellerStatus', 'sellerApprovedAt', 'sellerApprovedBy', 'declineReason', 'declinedAt',
+          'suspended', 'suspendedAt', 'suspensionReason', 'warnings', 'statsCounted',
+          'marketplaceAdmin', 'marketplaceAdminAssignedAt', 'marketplaceAdminAssignedBy',
+          'marketplaceAdminAssignedByEmail', 'marketplaceAdminRevokedAt', 'marketplaceAdminRevokedBy'
+        ]);
 
       // The owner may always edit their own profile. Field checks below only
       // reject *new* writes of private/privileged fields (diff against the
@@ -317,22 +339,27 @@ service cloud.firestore {
     // SECURITY: only the backend (Admin SDK) writes entries. Clients can never
     // create, edit or delete a log, so the history cannot be tampered with.
     // Reads are limited to the super admin and users holding the
-    // marketplaceAdmin custom claim.
+    // marketplaceAdmin custom claim (both covered by isAdmin()).
     match /auditLogs/{logId} {
-      allow read: if isLoggedIn() && (
-        request.auth.token.get('marketplaceAdmin', false) == true ||
-        request.auth.token.get('superAdmin', false) == true ||
-        isAdmin()
-      );
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Bulk email campaigns: composed in the admin dashboards, stored and sent
+    // by the backend (Admin SDK) with Resend rate/daily limits. Admin accounts
+    // may read campaign history; clients can never write campaign documents.
+    match /emailCampaigns/{campaignId} {
+      allow read: if isAdmin();
       allow create, update, delete: if false;
     }
 
     // --------------------------------------------- admin support messages
     // Messages sent from either dashboard's "Message" modal. Written only by
     // the backend (Admin SDK) as eHub Market Support; the recipient can read
-    // their own messages and mark them read (readAt only).
+    // their own messages and mark them read (readAt only). Admins may read for
+    // support oversight but never create/delete from a browser.
     match /adminMessages/{messageId} {
-      allow read: if isLoggedIn() && resource.data.toUid == request.auth.uid;
+      allow read: if isLoggedIn() && (resource.data.toUid == request.auth.uid || isAdmin());
       allow update: if isLoggedIn()
         && resource.data.toUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])

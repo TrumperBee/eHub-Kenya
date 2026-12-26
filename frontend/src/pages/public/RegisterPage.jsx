@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Lock, Zap, Shield, MessageCircle, CheckCircle, X, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import PasswordInput from '../../components/common/PasswordInput';
+import Seo from '../../components/common/Seo';
 import { resolveAuthRedirect, resolvePostSetupRedirect } from '../../utils/authRedirect';
 import { validateUsernameFormat, generateSuggestions, checkUsername } from '../../utils/usernameUtils';
 import { googleAuthErrorMessage } from '../../utils/authErrors';
@@ -175,6 +176,11 @@ export default function RegisterPage() {
 
   return (
     <div className="w-full max-w-screen overflow-x-hidden min-h-screen flex flex-col md:flex-row animate-fade-in">
+      <Seo
+        title="Create an Account | eHub Market"
+        description="Create your eHub Market account to buy eFootball accounts with M-Pesa escrow or apply to sell as an approved seller in Kenya."
+        path="/register"
+      />
       <div className="relative md:w-1/2 min-h-[40vh] md:min-h-screen flex items-center justify-center p-8 md:p-12 overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center"

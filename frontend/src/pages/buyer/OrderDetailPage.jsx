@@ -61,6 +61,7 @@ import {
   buildSellerContactUrl,
   canShowDirectContact,
   ADMIN_WHATSAPP_URL,
+  encodeWhatsAppText,
 } from '../../utils/whatsapp';
 import toast from 'react-hot-toast';
 
@@ -342,10 +343,16 @@ function AdminWhatsAppIcon() {
 
 // Always-visible admin contact. Deliberately not tied to order status or role:
 // buyers and sellers must be able to reach admin at any point in the order.
-function AdminWhatsAppButton() {
+function AdminWhatsAppButton({ orderId = '', listingTitle = '' } = {}) {
+  const id = String(orderId || '').trim();
+  const title = String(listingTitle || '').trim();
+  const text = id
+    ? `Hi eHub Support, I need help with order ${id}${title ? ` (${title})` : ''}.`
+    : 'Hi eHub Support, I need help with my eHub Market order.';
+  const href = `${ADMIN_WHATSAPP_URL}?text=${encodeWhatsAppText(text)}`;
   return (
     <a
-      href={ADMIN_WHATSAPP_URL}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Chat with Admin on WhatsApp"
@@ -1364,7 +1371,7 @@ export default function OrderDetailPage() {
             </div>
 
             <div className="space-y-3">
-              <AdminWhatsAppButton />
+              <AdminWhatsAppButton orderId={order?.id} listingTitle={order?.listingTitle} />
 
               <DirectContactSection order={order} isBuyer={isBuyer} isSeller={isSeller} />
 

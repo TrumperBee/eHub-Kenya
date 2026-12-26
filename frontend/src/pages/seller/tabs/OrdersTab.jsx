@@ -145,9 +145,9 @@ export default function OrdersTab({ profile, onTabChange }) {
               </p>
               <ol className="mt-2 grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs" style={{ color: 'rgba(255,255,255,0.85)' }}>
                 <li><span style={{ color: '#FFF100', fontWeight: 700 }}>1.</span> Open this order.</li>
-                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>2.</span> Submit the account email.</li>
-                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>3.</span> Submit the account password.</li>
-                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>4.</span> Wait for the buyer to verify it.</li>
+                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>2.</span> Share the login with the buyer on WhatsApp (or the optional form).</li>
+                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>3.</span> Tap &quot;Handover done&quot; once the buyer has logged in.</li>
+                <li><span style={{ color: '#FFF100', fontWeight: 700 }}>4.</span> The buyer has 30 minutes to confirm.</li>
               </ol>
             </div>
             <Link to={`/orders/${firstActionOrder.id}`} className="btn-primary shrink-0 text-sm" style={{ background: '#FFF100', color: '#111' }}>
@@ -166,7 +166,7 @@ export default function OrdersTab({ profile, onTabChange }) {
                 You have {actionCount} order(s) waiting for your action.
               </p>
               <p className="text-xs mt-0.5" style={{ color: '#6B7280' }}>
-                Buyers have paid and are waiting for you to submit the eFootball account details. Respond within 24 hours to avoid a dispute.
+                Buyers have paid and are waiting for you to share the login details on WhatsApp. Share the login within 5 hours to avoid a warning.
               </p>
             </div>
           </div>
@@ -188,13 +188,13 @@ export default function OrdersTab({ profile, onTabChange }) {
         </div>
         {guideOpen && (
           <div className="text-xs leading-relaxed space-y-1.5" style={{ color: '#374151' }}>
-            <p>When a buyer pays for your listing, the order is locked and appears here as "Pending Delivery". Follow these steps for every order:</p>
+            <p>When a buyer pays for your listing, the order is locked and appears here as a new paid order. Follow these steps for every order:</p>
             <ol className="list-decimal pl-4 space-y-0.5">
-              <li><strong>Open the order</strong> — you'll see the buyer's paid status and the account delivery form.</li>
-              <li><strong>Submit the eFootball account login details</strong> (email and password) using the form. They're delivered privately inside the order.</li>
-              <li><strong>Tell the buyer the details were submitted</strong> in the order chat.</li>
-              <li>The buyer logs in, changes the password, and confirms delivery.</li>
-              <li>Once confirmed, the admin processes and sends your payout to your registered payout phone number.</li>
+              <li><strong>Open the order</strong> - you'll see the buyer's details and the &quot;Chat with Buyer on WhatsApp&quot; button.</li>
+              <li><strong>Share the login with the buyer</strong> on WhatsApp (or use the optional &quot;Share the login here instead of WhatsApp&quot; form). Most sellers share the login within 5 hours of payment.</li>
+              <li><strong>Help the buyer log in</strong>, then tap &quot;Handover done&quot; once they have changed the email and password.</li>
+              <li>The buyer has 30 minutes to confirm everything is fine or report a problem. If they confirm (or the window ends), the order completes.</li>
+              <li>The admin processes and sends your payout to your registered payout phone number.</li>
             </ol>
             <p className="mt-1 font-semibold" style={{ color: '#C8102E' }}><AlertTriangle size={14} className="inline" /> Important: Never ask buyers to pay outside this platform, and never share login details in public chats or messages. Escrow protects both of you.</p>
           </div>
