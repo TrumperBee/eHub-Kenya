@@ -5,8 +5,9 @@ import { ShoppingBag, Phone, Loader2, CheckCircle, XCircle } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext';
 import { auth } from '../../services/firebase';
 import { formatKES } from '../../utils/formatters';
+import { BACKEND_URL } from '../../utils/constants';
 
-const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+const BACKEND = BACKEND_URL;
 const POLL_INTERVAL_MS = 3000;
 const POLL_TIMEOUT_MS = 2 * 60 * 1000;
 

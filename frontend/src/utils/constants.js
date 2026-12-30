@@ -32,4 +32,12 @@ export const SELLER_TIERS_FILTER = [
   { value: 'top_seller', label: 'TOP SELLER (50+)', color: '#CA8A04' },
 ];
 
-export const BACKEND_URL = import.meta.env?.VITE_BACKEND_URL || 'http://localhost:5000';
+// API origin. Production builds call this site's own origin (/api/*) and the
+// Vercel rewrite in vercel.json proxies to the Render backend. Browsers on
+// some networks cannot reach *.onrender.com directly (connection timeouts),
+// and same-origin requests also avoid CORS. Local dev talks to the backend
+// directly via VITE_BACKEND_URL or localhost:5000.
+const envBackendUrl = (import.meta.env?.VITE_BACKEND_URL || '').trim();
+export const BACKEND_URL = import.meta.env?.PROD
+  ? ''
+  : (envBackendUrl || 'http://localhost:5000');
